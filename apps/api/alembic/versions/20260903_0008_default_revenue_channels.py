@@ -42,6 +42,8 @@ def upgrade() -> None:
         ("抖音团购", 30, True),
         ("扫码收款", 40, True),
         ("商场代金券", 50, False),
+        ("现金收款", 60, False),
+        ("淘宝团购", 70, True),
     ]
     rows = [
         {
@@ -63,12 +65,14 @@ def upgrade() -> None:
 def downgrade() -> None:
     bind = op.get_bind()
     bind.execute(
-        sa.text("DELETE FROM revenue_channels WHERE name IN (:a, :b, :c, :d, :e)"),
+        sa.text("DELETE FROM revenue_channels WHERE name IN (:a, :b, :c, :d, :e, :f, :g)"),
         {
             "a": "美团团购",
             "b": "美团点评买单",
             "c": "抖音团购",
             "d": "扫码收款",
             "e": "商场代金券",
+            "f": "现金收款",
+            "g": "淘宝团购",
         },
     )
