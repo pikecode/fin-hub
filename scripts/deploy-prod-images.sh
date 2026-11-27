@@ -56,6 +56,11 @@ done
 
 cd "$ROOT_DIR"
 
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "python3 is required for runtime image validation" >&2
+  exit 1
+fi
+
 if ! command -v docker >/dev/null 2>&1; then
   echo "docker is required on the server" >&2
   exit 1
@@ -117,6 +122,8 @@ if [ "$SKIP_PULL" != "true" ]; then
   echo "Pulling service images..."
   docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull
 fi
+
+python3 "$ROOT_DIR/scripts/check-admin-image.py" "${ADMIN_WEB_IMAGE:-fin-hub-admin-web:${IMAGE_TAG:-latest}}"
 
 echo "Starting production services with prebuilt images..."
 docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d
