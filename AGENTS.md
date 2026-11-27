@@ -20,3 +20,9 @@
 - 每条记录写明需求/问题、具体修改及影响范围、时间、实际或估算耗时、验证与未验证项、完成/提交/部署状态、回退方式；关联工作分支和修改前备份。已有提交号、版本或详细文档时附上，未知信息不编造。
 - 提交前对照 git diff（包括新增/删除文件）核对本批记录；没有对应记录或记录与实际状态不一致，不将该批标记完成。部署后及时记录实际版本、迁移、检查结果及备份位置。
 - 简单修改统一写 docs/CHANGELOG.md；复杂设计、操作手册另写 docs/YYYY-MM-DD-主题.md 并从 CHANGELOG 链接，避免每次小改动散落成独立文档。
+
+## Docker 构建与发布
+
+- 前端生产构建统一使用 `scripts/build-prod-images.sh` 和仓库 `apps/admin-web/Dockerfile`，预构建部署使用 `scripts/deploy-prod-images.sh`。
+- 禁止临时 Dockerfile `FROM` 旧 fin-hub-admin-web build/deploy 镜像追加 COPY/RUN；缓存通过构建缓存复用，不能通过递归继承旧应用镜像复用。
+- 发布运行镜像必须通过 `python3 scripts/check-admin-image.py IMAGE`；检查失败先修复构建路径，不绕过。直接手写 Docker 命令也须执行该检查。

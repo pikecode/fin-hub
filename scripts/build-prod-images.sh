@@ -75,6 +75,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "python3 is required for runtime image validation" >&2
+  exit 1
+fi
+
 if ! command -v docker >/dev/null 2>&1; then
   echo "docker is required to build production images" >&2
   exit 1
@@ -109,6 +114,8 @@ docker build \
   -f apps/admin-web/Dockerfile \
   --build-arg "NODE_BASE_IMAGE=$NODE_BASE_IMAGE" \
   -t "$ADMIN_WEB_IMAGE" .
+
+python3 "$ROOT_DIR/scripts/check-admin-image.py" "$ADMIN_WEB_IMAGE"
 
 if [ "$PUSH" = "true" ]; then
   echo "Pushing images..."

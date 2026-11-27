@@ -34,3 +34,13 @@ amd64 构建尝试因 auth.docker.io 连接超时失败，未产生可用新版�
 移除 158 个历史标签；清理后镜像统计从 197 降到 46（标签、平台和 image ID 的口径不相同，不应把两个差值等同）。实际执行的是 Buildx prune --all，未执行全局 image prune：该命令报告 48.21GB，清理后构建缓存为 0。
 
 Docker 目录由约 133GiB 降至 57GiB，数据卷保留 54 个、原有容器保留 10 个（验证临时容器已移除），宿主机可用空间约 219GiB。清理前约 142GiB，可用净增约 77GiB，包含后台回收和构建过程影响。
+
+## 2026-11-27：复发入口与发布闸门
+
+本机历史调用记录确认 11 月 24 日的临时入口 `/tmp/finhub-independent-release/Dockerfile.build` 使用 `FROM fin-hub-admin-web:build-20261124-preopening-search` 后再次 pnpm build，绕过仓库标准 Dockerfile。配套临时运行 Dockerfile 也继承旧 deploy 镜像。此类临时入口必须停用；本文只记录路径和机制，不复制会话私人内容。
+
+最新旧构建镜像 27.2GB、158 条历史指令，26 条涉及 pnpm/build。当前仓库 runner 已固定 Node 基础镜像；不应再从旧应用镜像构建。统一使用 scripts/build-prod-images.sh，可通过 --platform 指定目标平台；缓存通过 Docker 构建缓存复用，不能继承前一版应用。
+
+新增 scripts/check-admin-image.py，拒绝大于 2 GiB 或保留 pnpm/build 历史的最终运行镜像。build-prod-images.sh 在 push/save 前执行；deploy-prod-images.sh 在 up 前执行。增加 Python 3 依赖。临时手写 docker 命令仍可绕过闸门，不能声称全局禁止；其他发布路径需统一至这两个入口。体积阈值调整须经过评估修改源码，不提供静默跳过选项。
+
+本次不删除临时目录或旧镜像、不重建发布、不改运行服务和数据库。完整新镜像构建、目标平台业务和生产部署仍待验证。
