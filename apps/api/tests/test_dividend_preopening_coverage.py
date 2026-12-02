@@ -194,3 +194,30 @@ def test_0040_migration_preserves_old_balances_and_defaults_actual_coverage_to_z
     migration.downgrade()
     migration.upgrade()
     session.commit()
+
+
+def test_distribution_may_overdraw_without_changing_profit_or_bank(client, session):
+    from decimal import Decimal
+    from sqlalchemy import select,func
+    from app.models import BankTransaction
+    store = setup(client, session)
+    shareholder=DividendShareholder(store_id=store.id,name='股东',holding_ratio=100)
+    session.add(shareholder);session.commit()
+    url=f'/api/dividends/months/{store.id}/2026-09'
+    body={'distribution':[{'shareholder_id':shareholder.id,'amount':'1500'}]}
+    first=client.put(url,json=body)
+    assert first.status_code==200,first.text
+    data=first.json()['data']['current']
+    assert Decimal(data['remaining_undistributed'])==Decimal('-500')
+    assert Decimal(data['net_profit'])==0
+    report=client.get(f'/api/reports/financial-supplement?store_id={store.id}&period=2026-09')
+    assert report.status_code==200
+    assert report.json()['data']['remaining_undistributed']==data['remaining_undistributed']
+    assert session.scalar(select(func.count()).select_from(BankTransaction))==0
+    repeated=client.put(url,json=body)
+    assert repeated.status_code==200
+    assert repeated.json()['data']['current']['remaining_undistributed']==data['remaining_undistributed']
+    assert client.put(url,json={'distribution':[{'shareholder_id':shareholder.id,'amount':'500'}]}).json()['data']['current']['remaining_undistributed']=='500.00'
+    assert client.put(url,json={'distribution':[]}).json()['data']['current']['remaining_undistributed']=='1000.00'
+    assert client.post(url+'/lock').status_code==200
+    assert client.put(url,json=body).status_code==409

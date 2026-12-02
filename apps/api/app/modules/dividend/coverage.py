@@ -48,10 +48,10 @@ def validate_allocations(session, store_id, *, check_profit=True):
             )
         if row.preopening_coverage_amount > 0 and funding["preopening_expense_source"] == "missing":
             raise HTTPException(422, "筹建报表未封账，请先录入筹建费用总支出")
-        # Preserve historical loss months; reject only months with actual allocations.
+        # Dividends may overdraw profits; construction allocations still require profit.
         if (
             check_profit
-            and row.distribution_amount + row.preopening_coverage_amount > 0
-            and row.remaining_undistributed < 0
+            and row.preopening_coverage_amount > 0
+            and row.remaining_undistributed + row.distribution_amount < 0
         ):
-            raise HTTPException(422, f"{row.period} 分配金额超过可分配利润")
+            raise HTTPException(422, f"{row.period} 补充筹建超支超过可用利润（股东分红允许超额）")
