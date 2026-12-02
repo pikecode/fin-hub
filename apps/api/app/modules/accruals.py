@@ -578,3 +578,10 @@ def selectable_details(approval_id: str, session: SessionDependency, user: UserD
     return ApiEnvelope(data=[{"id": i.id, "disabled": all_blocked or i.id in occupied, "description": i.description, "amount": str(i.amount),
         "category_l1": i.category_l1, "category_l2": i.category_l2}
         for i in approval_items(session, approval.id)])
+
+
+@router.get("/reconciliation")
+def accrual_reconciliation(store_id: str, session: SessionDependency, user: UserDependency):
+    authorize(session, user, store_id, "reconciliation.view")
+    from app.modules.accrual_reconciliation import reconciliation_groups
+    return ApiEnvelope(data=reconciliation_groups(session, store_id))
