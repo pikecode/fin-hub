@@ -1,4 +1,5 @@
 "use client";
+import { approvalStatusMeta } from "../../../lib/approvalStatus";
 
 import { Alert, Button, Card, DatePicker, Descriptions, Drawer, Empty, Image, Input, Modal, Select, Space, Table, Tag, Tooltip, Typography, message } from "antd";
 import dayjs from "dayjs";
@@ -110,23 +111,6 @@ function approvalDepartmentName(instance: ApprovalInstance) {
   return "-";
 }
 
-function approvalStatusMeta(status: string) {
-  const normalized = status.toUpperCase();
-  const statusMap: Record<string, { label: string; color: string }> = {
-    APPROVED: { label: "已通过", color: "green" },
-    AGREE: { label: "已通过", color: "green" },
-    COMPLETED: { label: "已完成", color: "green" },
-    TERMINATED: { label: "已撤销", color: "gold" },
-    CANCELED: { label: "已取消", color: "default" },
-    CANCELLED: { label: "已取消", color: "default" },
-    REJECTED: { label: "已拒绝", color: "red" },
-    REFUSE: { label: "已拒绝", color: "red" },
-    REFUSED: { label: "已拒绝", color: "red" },
-    RUNNING: { label: "审批中", color: "blue" },
-    NEW: { label: "审批中", color: "blue" },
-  };
-  return statusMap[normalized] ?? { label: status || "-", color: "default" };
-}
 
 function approvalMatchStatusMeta(status?: string | null) {
   const normalized = (status || "").toLowerCase();
