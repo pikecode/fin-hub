@@ -1,4 +1,5 @@
 "use client";
+import { useOfficeContentPreview } from "../components/OfficeContentPreview";
 
 import { Alert, Button, Card, DatePicker, Form, Input, Modal, Select, Space, Table, Upload, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
@@ -46,6 +47,7 @@ interface ExpenseFilterValues {
 }
 
 export default function ExpensesPage() {
+  const {openOffice,officeModal} = useOfficeContentPreview(a => downloadAttachment(a, true));
   const [stores, setStores] = useState<Store[]>([]);
   const [ledgers, setLedgers] = useState<Ledger[]>([]);
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);
@@ -230,7 +232,8 @@ export default function ExpensesPage() {
     }
   }
 
-  async function downloadAttachment(attachment: Attachment) {
+  async function downloadAttachment(attachment: Attachment, skipPreview = false) {
+    if (!skipPreview && /\.(docx|xlsx)$/i.test(attachment.file_name || "")) { await openOffice(attachment); return; }
     try {
       const blob = await apiClient.attachments.download(attachment.id);
       const url = window.URL.createObjectURL(blob);
@@ -546,6 +549,7 @@ export default function ExpensesPage() {
           />
         </Space>
       </Modal>
+      {officeModal}
     </AppShell>
   );
 }

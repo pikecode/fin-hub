@@ -1,4 +1,5 @@
 "use client";
+import { useOfficeContentPreview } from "./OfficeContentPreview";
 import { buildReportCategories } from "@fin-hub/shared-utils";
 
 import dynamic from "next/dynamic";
@@ -69,6 +70,7 @@ export interface StoreFinancialReportViewProps {
 }
 
 export function StoreFinancialReportView({ storeId, period }: StoreFinancialReportViewProps) {
+  const {openOffice,officeModal} = useOfficeContentPreview(a => openAttachment(a, true));
   const [data, setData] = useState<StoreLedgerWorkspace | null>(null);
   const [specialRows, setSpecialRows] = useState<FinancialReportAppendix["rows"]>([]);
   const [specialLoading, setSpecialLoading] = useState(false);
@@ -288,7 +290,8 @@ export function StoreFinancialReportView({ storeId, period }: StoreFinancialRepo
     });
   }
 
-  async function openAttachment(attachment: Attachment) {
+  async function openAttachment(attachment: Attachment, skipPreview = false) {
+    if (!skipPreview && attachment.download_status === "stored" && /\.(docx|xlsx)$/i.test(attachment.file_name || "")) { await openOffice(attachment); return; }
     try {
       if (attachment.source === "dingtalk") {
         const url = externalAttachmentUrl(attachment) || (await apiClient.attachments.accessUrl(attachment.id)).url;
@@ -561,6 +564,7 @@ export function StoreFinancialReportView({ storeId, period }: StoreFinancialRepo
 
   return (
     <div className="store-financial-report-view">
+      {officeModal}
       <Modal title="图片凭证" open={!!reportReceipt} footer={null} onCancel={() => setReportReceipt(null)}>{reportReceipt && <RecordImages resourceType={reportReceipt.type} resourceId={reportReceipt.id} readonly />}</Modal>
       <Modal title="录入报表银行余额" open={balanceOpen} onCancel={() => !balanceSaving && setBalanceOpen(false)} onOk={() => void saveBalance()} confirmLoading={balanceSaving} cancelButtonProps={{ disabled: balanceSaving }} maskClosable={!balanceSaving} keyboard={!balanceSaving} closable={!balanceSaving} okText="保存" cancelText="取消">
         <Typography.Paragraph>按当前门店、当前月份维护报表展示余额，页面及 HTML / PDF 同步使用。银行流水页面的真实余额计算不受影响。</Typography.Paragraph>
