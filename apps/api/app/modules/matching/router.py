@@ -1521,7 +1521,7 @@ def list_reconciliation_candidates(
     )
 
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class PaidAccountingUpdate(BaseModel):
@@ -2013,3 +2013,55 @@ def reject_match(
     session.commit()
     session.refresh(match)
     return ApiEnvelope(data=match)
+
+
+class RevenueAutoPreview(BaseModel):
+    store_id: str
+    channel: str
+    start_date: date
+    end_date: date
+    bank_transaction_ids: list[str] = Field(min_length=1, max_length=1000)
+
+
+@router.post("/revenue/auto-preview")
+def preview_revenue_rules(payload: RevenueAutoPreview,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user)):
+    """Read-only preview. Bank IDs are a finance-selected channel scope, not inferred identity."""
+    from app.modules.matching.revenue_rules import propose, RULES
+    ensure_permission(session, current_user, "reconciliation.view")
+    ensure_store_access(session, current_user, payload.store_id)
+    if payload.channel not in RULES:
+        raise HTTPException(422, "仅支持抖音团购、扫码收款、美团团购和一键买单尾款")
+    active_channel = session.scalar(select(RevenueChannel.id).where(RevenueChannel.name == payload.channel, RevenueChannel.status == MasterDataStatus.ACTIVE.value))
+    if not active_channel:
+        raise HTTPException(409, "收入渠道不存在或已停用")
+    if not 0 <= (payload.end_date - payload.start_date).days <= 31:
+        raise HTTPException(422, "请选择不超过32个自然日的营业日期范围")
+    if len(set(payload.bank_transaction_ids)) != len(payload.bank_transaction_ids):
+        raise HTTPException(422, "银行流水不能重复选择")
+    banks = list(session.scalars(select(BankTransaction).where(
+        BankTransaction.store_id == payload.store_id,
+        BankTransaction.id.in_(payload.bank_transaction_ids))))
+    if len(banks) != len(payload.bank_transaction_ids):
+        raise HTTPException(409, "所选流水不存在或不属于当前门店")
+    records = list(session.scalars(select(RevenueRecord).where(
+        RevenueRecord.store_id == payload.store_id, RevenueRecord.channel == payload.channel,
+        RevenueRecord.revenue_date >= payload.start_date,
+        RevenueRecord.revenue_date <= payload.end_date).limit(1001)))
+    if len(records) > 1000:
+        raise HTTPException(422, "营业收入记录过多，请缩小日期范围")
+    matches = list(session.scalars(select(RevenueBankMatch).join(BankTransaction,
+        RevenueBankMatch.bank_transaction_id == BankTransaction.id).where(
+        BankTransaction.store_id == payload.store_id,
+        RevenueBankMatch.status != MatchStatus.REJECTED.value)))
+    exact = revenue_match_record_ids_map(session, [m.id for m in matches])
+    occupied = {rid for ids in exact.values() for rid in ids}
+    for match in matches:
+        if not exact.get(match.id) and match.channel == payload.channel:
+            occupied.update(r.id for r in records if match.revenue_start_date <= r.revenue_date <= match.revenue_end_date)
+    result = propose(records, banks, payload.channel,
+        bank_ids=set(payload.bank_transaction_ids), occupied_record_ids=occupied,
+        occupied_bank_ids={m.bank_transaction_id for m in matches})
+    return ApiEnvelope(data={**result, "preview_only": True,
+        "channel_scope": "finance_selected", "record_count": len(records)})
