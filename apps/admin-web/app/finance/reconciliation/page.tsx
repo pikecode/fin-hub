@@ -1,4 +1,5 @@
 "use client";
+import { approvalStatusMeta } from "../../lib/approvalStatus";
 
 import { bankApprovalOverage } from "../../lib/reconciliationWarnings";
 import { AccrualManagement } from "../../components/AccrualManagement";
@@ -1445,7 +1446,7 @@ export default function FinanceReconciliationPage() {
               {approvalNoText(record)}
             </Typography.Link>
             <Tag color="blue">{record.template_name || "手工支出"}</Tag>
-            <Tag>{record.approval_instance?.approval_status || record.match.status}</Tag>
+            <Tag>{record.approval_instance ? approvalStatusMeta(record.approval_instance.approval_status).label : record.match.status}</Tag>
             {record.approval_instance && Number(record.approval_instance.confirmed_match_amount) > 0 ? <Tag color={Number(record.approval_instance.confirmed_match_amount) < Number(record.approval_instance.total_expense_amount) ? "orange" : "green"}>{Number(record.approval_instance.confirmed_match_amount) < Number(record.approval_instance.total_expense_amount) ? "审批未匹配满" : "审批已匹配完全"}</Tag> : null}
             {record.approval_change_pending ? <Tag color="red">审批已变更 · 待核对报表</Tag> : null}
             {Number(record.match.accrual_covered_amount || 0) > 0 ? <Tag color="purple">审批已计提覆盖 {formatMoney(record.match.accrual_covered_amount!)}（审批级）</Tag> : null}

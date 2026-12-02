@@ -2,6 +2,7 @@
 import { Alert, Button, Input, Modal, Space, Table, Tag, Typography, message } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { apiClient } from "../lib/api";
+import { approvalStatusMeta } from "../lib/approvalStatus";
 
 interface Notice {
   id: string; approval_id: string; approval_no: string; status: string; version: number;
@@ -9,7 +10,8 @@ interface Notice {
   periods: string[]; closed_periods: string[]; detected_at: string; review_note?: string;
 }
 interface Result { items: Notice[]; pending_count: number; total: number; }
-function readable(value: unknown): string {
+function readable(value: unknown, field?: string): string {
+  if (field === "审批状态" || field === "approval_status") return approvalStatusMeta(typeof value === "string" ? value : null).label;
   if (value == null) return "未提供";
   if (Array.isArray(value)) return value.map(item => typeof item === "object" && item ? `${item.name || item.id || "字段"}：${typeof item.value === "string" ? item.value : JSON.stringify(item.value ?? item)}` : String(item)).join("\n");
   return typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
@@ -74,7 +76,7 @@ export function ApprovalChangeNoticePanel({ storeId, onReviewed }: { storeId: st
       <Alert type="warning" showIcon message="这里只记录核对结论，不自动解除对账、不修改或冲销费用。请先完成必要的财务更正。" />
       {stale ? <Alert type="error" message="提交未成功，请关闭并重新打开最新提醒后再核对。" /> : null}
       <Typography.Paragraph>影响月份：{detail?.periods.join("、")}；已封账：{detail?.closed_periods.join("、") || "无"}</Typography.Paragraph>
-      <Table rowKey="field" pagination={false} size="small" dataSource={detail ? [...new Set([...Object.keys(detail.before), ...Object.keys(detail.after)])].filter(field => detail.changed_fields.includes(field) || field === "说明").map(field => ({ field, before: readable(detail.before[field]), after: readable(detail.after[field]) })) : []}
+      <Table rowKey="field" pagination={false} size="small" dataSource={detail ? [...new Set([...Object.keys(detail.before), ...Object.keys(detail.after)])].filter(field => detail.changed_fields.includes(field) || field === "说明").map(field => ({ field, before: readable(detail.before[field], field), after: readable(detail.after[field], field) })) : []}
         columns={[{ title: "字段", dataIndex: "field", width: 130 }, { title: "变更前", dataIndex: "before", render: value => <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 280, overflow: "auto" }}>{value}</div> }, { title: "最新来源", dataIndex: "after", render: value => <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 280, overflow: "auto" }}>{value}</div> }]} />
       {detail?.status === "reviewed" ? <Typography.Paragraph>核对说明：{detail.review_note}</Typography.Paragraph> : <Input.TextArea value={note} onChange={e => setNote(e.target.value)} maxLength={2000} rows={4} placeholder="必填：核对结论、报表更正方式/调整账期，或无需调整原因" style={{ marginTop: 16 }} />}
     </Modal>
