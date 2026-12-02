@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button, Card, DatePicker, Dropdown, Empty, Form, Input, InputNumber, Modal, Radio, Divider, Select, Space, Statistic, Table, Tag, Typography, message } from "antd";
+import { Alert, Checkbox, Button, Card, DatePicker, Dropdown, Empty, Form, Input, InputNumber, Modal, Radio, Divider, Select, Space, Statistic, Table, Tag, Typography, message } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import dayjs from "dayjs";
 import "dayjs/locale/zh-cn";
@@ -25,6 +25,7 @@ function money(value: string | null) {
 
 export function DividendPageContent({ embeddedStoreId }: { embeddedStoreId?: string } = {}) {
   const router = useRouter();
+  const [overdraftConfirmed, setOverdraftConfirmed] = useState(false);
   const searchParams = useClientSearchParams();
   const isEmbedded = Boolean(embeddedStoreId);
   const storeId = embeddedStoreId ?? searchParams.get("store_id") ?? "";
@@ -212,9 +213,11 @@ export function DividendPageContent({ embeddedStoreId }: { embeddedStoreId?: str
       remaining -= value;
     });
     setCoverageRemark(existingEntries[0]?.remark || "");
+    setOverdraftConfirmed(false);
     setEntryType(type);
     setEntryPeriod(targetPeriod);
     setEntryTotal(amount.toFixed(2));
+    setOverdraftConfirmed(false);
     setEntryAmounts(amounts);
     setEntryModalOpen(true);
   }
@@ -228,14 +231,22 @@ export function DividendPageContent({ embeddedStoreId }: { embeddedStoreId?: str
       amounts[shareholder.id] = value.toFixed(2);
       remaining -= value;
     });
+    setOverdraftConfirmed(false);
     setEntryAmounts(amounts);
   }
+
+  useEffect(() => { setOverdraftConfirmed(false); }, [entryTotal, entryAmounts]);
 
   async function saveEntries() {
     if (!workspace || !current) return;
     const rows = activeShareholders.map((item) => ({ shareholder_id: item.id, amount: entryAmounts[item.id] || "0" }));
     if (entryType !== "preopening_coverage" && Math.round(rows.reduce((sum, row) => sum + Number(row.amount), 0) * 100) !== Math.round(Number(entryTotal) * 100)) {
       message.error("明细合计与总额不一致，请按持股比例重推或修改明细"); return;
+    }
+    const target = workspace.history.find(row => row.period === entryPeriod) ?? current;
+    const remaining = target.available_profit == null ? null : Math.round(Number(target.available_profit) * 100) - Math.round(Number(entryTotal) * 100) - Math.round(Number(target.preopening_coverage_amount || 0) * 100);
+    if (entryType === "distribution" && remaining !== null && remaining < 0 && !overdraftConfirmed) {
+      message.warning("分配后未分配利润为负，请先勾选超额确认"); return;
     }
     setEntrySaving(true);
     try {
@@ -417,6 +428,7 @@ export function DividendPageContent({ embeddedStoreId }: { embeddedStoreId?: str
       </Form>
     </Modal>
     <Modal title={`录入本月${entryType === "capital" ? "注资" : "分配"} · ${workspace?.store.name ?? ""} · ${formatPeriod(entryPeriod)}`} open={entryModalOpen} onCancel={() => setEntryModalOpen(false)} onOk={() => void saveEntries()} confirmLoading={entrySaving} okText="保存" cancelText="取消" width={760} styles={{ body: { paddingTop: 4 } }}>
+      {entryType === "distribution" ? <Alert type="warning" showIcon message="允许超过可分配利润，期末未分配利润可为负；保存分红不会自动付款或改变银行卡余额。" description={<Checkbox checked={overdraftConfirmed} onChange={e => setOverdraftConfirmed(e.target.checked)}>我已核对本次分配及负余额影响，确认允许超额分红</Checkbox>} style={{marginBottom:16}} /> : null}
       {entryType !== "capital" ? <Radio.Group value={entryType} style={{ marginBottom: 16 }} onChange={(event) => openEntryModal(event.target.value, entryPeriod)} options={[{ label: "分配分红", value: "distribution" }, { label: "分配筹建超支", value: "preopening_coverage", disabled: !configured }]} /> : null}
       {entryType === "preopening_coverage" ? <><Alert showIcon type="info" message="补充筹建超支会扣减未分配利润，不计入股东分红；累计补充不得超过筹建超支。填0可清除本月补充记录。" /><Form layout="vertical" style={{ marginTop: 16 }}><Form.Item label="本月补充金额（元）"><InputNumber stringMode min="0" precision={2} value={entryTotal} onChange={(value) => setEntryTotal(String(value ?? 0))} /></Form.Item><Form.Item label="备注"><Input.TextArea maxLength={240} value={coverageRemark} onChange={(e) => setCoverageRemark(e.target.value)} /></Form.Item></Form></> : <>
       <Alert type="info" showIcon message={entryType === "distribution" ? entryPeriod < "2026-10" ? "请输入该历史月份实际分配金额" : `建议分配额 ${money(current?.suggested_distribution ?? "0")}（本月净利润 × 分红比例），可修改` : "请输入本月运营增资总额，可按持股比例重推明细"} style={{ marginBottom: 18 }} />
