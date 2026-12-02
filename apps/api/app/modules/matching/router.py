@@ -643,6 +643,7 @@ def create_revenue_match_candidate(
     current_user: User = Depends(get_current_user),
 ) -> ApiEnvelope[RevenueMatchRead]:
     ensure_permission(session, current_user, "reconciliation.manage")
+    mutation_lock(session)
     bank_transaction = session.get(BankTransaction, payload.bank_transaction_id)
     if bank_transaction is None:
         raise HTTPException(status_code=404, detail="Bank transaction not found")
@@ -728,12 +729,17 @@ def create_revenue_match_batch(
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ) -> ApiEnvelope[list[RevenueMatchRead]]:
+    return apply_revenue_match_batch(payload, operator, session, current_user)
+
+
+def apply_revenue_match_batch(payload, operator, session, current_user, *, commit=True):
     """Confirm one bank transaction against revenue records from one or more channels.
 
     RevenueBankMatch keeps a single channel for reporting, so a cross-channel selection is
     persisted as one confirmed match per channel inside the same database transaction.
     """
     ensure_permission(session, current_user, "reconciliation.manage")
+    mutation_lock(session)
     bank_transaction = session.scalar(
         select(BankTransaction)
         .where(BankTransaction.id == payload.bank_transaction_id)
@@ -938,7 +944,10 @@ def create_revenue_match_batch(
                     "amount": match.amount,
                 },
             )
-        session.commit()
+        if commit:
+            session.commit()
+        else:
+            session.flush()
     except IntegrityError as exc:
         session.rollback()
         raise HTTPException(status_code=409, detail="Revenue bank match already exists") from exc
@@ -962,6 +971,7 @@ def confirm_revenue_match(
     current_user: User = Depends(get_current_user),
 ) -> ApiEnvelope[RevenueMatchRead]:
     ensure_permission(session, current_user, "reconciliation.manage")
+    mutation_lock(session)
     match = session.get(RevenueBankMatch, match_id)
     if match is None:
         raise HTTPException(status_code=404, detail="Revenue match not found")
@@ -1007,6 +1017,7 @@ def reject_revenue_match(
     current_user: User = Depends(get_current_user),
 ) -> ApiEnvelope[RevenueMatchRead]:
     ensure_permission(session, current_user, "reconciliation.manage")
+    mutation_lock(session)
     match = session.get(RevenueBankMatch, match_id)
     if match is None:
         raise HTTPException(status_code=404, detail="Revenue match not found")
@@ -1037,6 +1048,7 @@ def unmatch_revenue_match(
     current_user: User = Depends(get_current_user),
 ) -> ApiEnvelope[RevenueMatchRead]:
     ensure_permission(session, current_user, "reconciliation.manage")
+    mutation_lock(session)
     match = session.get(RevenueBankMatch, match_id)
     if match is None:
         raise HTTPException(status_code=404, detail="Revenue match not found")
@@ -2065,3 +2077,66 @@ def preview_revenue_rules(payload: RevenueAutoPreview,
         occupied_bank_ids={m.bank_transaction_id for m in matches})
     return ApiEnvelope(data={**result, "preview_only": True,
         "channel_scope": "finance_selected", "record_count": len(records)})
+
+
+class RevenueAutoConfirm(RevenueAutoPreview):
+    request_key: str = Field(min_length=1, max_length=64)
+    proposals: list[dict] = Field(min_length=1, max_length=1000)
+
+
+@router.post("/revenue/auto-confirm")
+def confirm_revenue_rules(payload: RevenueAutoConfirm,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user)):
+    import hashlib
+    from app.models import AuditLog
+    ensure_permission(session, current_user, "reconciliation.manage")
+    ensure_store_access(session, current_user, payload.store_id)
+    mutation_lock(session)
+    fingerprint = hashlib.sha256(json.dumps(payload.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+    previous = session.scalar(select(AuditLog).where(AuditLog.action == "revenue.auto_confirm",
+        AuditLog.resource_id == payload.request_key))
+    if previous:
+        metadata = json.loads(previous.metadata_json)
+        if metadata["fingerprint"] != fingerprint or previous.actor != audit_actor(current_user):
+            raise HTTPException(409, "请求标识已被其他参数或用户使用，请重新预览")
+        matches = [session.get(RevenueBankMatch, mid) for mid in metadata["match_ids"]]
+        if any(not match or match.status != "confirmed" for match in matches):
+            raise HTTPException(409, "原确认结果已被修改或解除，请重新预览")
+        return ApiEnvelope(data={"match_ids": metadata["match_ids"], "replayed": True})
+    for proposal in payload.proposals:
+        ids = proposal.get("revenue_record_ids")
+        if not isinstance(proposal.get("bank_transaction_id"), str) or not isinstance(ids, list) or not ids or any(not isinstance(rid, str) for rid in ids):
+            raise HTTPException(422, "预览方案格式无效，请重新生成")
+    # Stabilize selected source rows against ordinary UPDATE/DELETE operations too.
+    bank_ids = sorted({p.get("bank_transaction_id", "") for p in payload.proposals})
+    revenue_ids = sorted({rid for p in payload.proposals for rid in p.get("revenue_record_ids", [])})
+    session.scalars(select(BankTransaction).where(BankTransaction.store_id == payload.store_id,
+        BankTransaction.id.in_(bank_ids)).order_by(BankTransaction.id).with_for_update()).all()
+    session.scalars(select(RevenueRecord).where(RevenueRecord.store_id == payload.store_id,
+        RevenueRecord.id.in_(revenue_ids)).order_by(RevenueRecord.id).with_for_update()).all()
+    fresh = preview_revenue_rules(payload, session, current_user).data["proposals"]
+    available = {p["bank_transaction_id"]: p for p in fresh}
+    selected = payload.proposals
+    if len({p.get("bank_transaction_id") for p in selected}) != len(selected):
+        raise HTTPException(422, "不能重复选择同一银行流水")
+    if any(available.get(p.get("bank_transaction_id")) != p for p in selected):
+        raise HTTPException(409, "预览数据已变化、被占用或存在冲突，请重新生成方案")
+    match_ids = []
+    try:
+        for proposal in sorted(selected, key=lambda p: p["bank_transaction_id"]):
+            result = apply_revenue_match_batch(RevenueMatchBatchCreate(
+                bank_transaction_id=proposal["bank_transaction_id"],
+                revenue_record_ids=proposal["revenue_record_ids"], amount=proposal["amount"],
+                accounting_period=min(proposal["revenue_dates"])[:7],
+                confidence=Decimal("100"), reason="收入规则预览经财务确认"),
+                "admin", session, current_user, commit=False)
+            match_ids.extend(match.id for match in result.data)
+        write_audit_log(session, actor=audit_actor(current_user), action="revenue.auto_confirm",
+            resource_type="revenue_auto_batch", resource_id=payload.request_key,
+            summary="确认收入规则批次", metadata={"fingerprint": fingerprint,"match_ids":match_ids})
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return ApiEnvelope(data={"match_ids":match_ids,"replayed":False})
