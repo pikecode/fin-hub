@@ -317,3 +317,17 @@ def download_dingtalk_attachment(
     session.commit()
     session.refresh(attachment)
     return ApiEnvelope(data=attachment)
+
+
+@router.get("/{attachment_id}/preview")
+def preview_attachment(attachment_id: str, session: Session = Depends(get_session),
+    current_user: User = Depends(require_permission("reports.view"))):
+    from app.modules.attachments.preview import office_preview, MAX_FILE
+    response = download_attachment(attachment_id, session, current_user)
+    attachment = session.get(Attachment, attachment_id)
+    path = Path(response.path)
+    if path.stat().st_size > MAX_FILE:
+        raise HTTPException(413, "文件超过20MB，请下载原文件查看")
+    with path.open("rb") as stream:
+        content = stream.read(MAX_FILE + 1)
+    return ApiEnvelope(data=office_preview(content, attachment.file_name))

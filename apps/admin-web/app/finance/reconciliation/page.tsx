@@ -1,4 +1,5 @@
 "use client";
+import { useOfficeContentPreview } from "../../components/OfficeContentPreview";
 import { approvalStatusMeta } from "../../lib/approvalStatus";
 
 import { bankApprovalOverage } from "../../lib/reconciliationWarnings";
@@ -330,6 +331,7 @@ function sortTemplates(templates: ApprovalTemplate[]) {
 }
 
 export default function FinanceReconciliationPage() {
+  const {openOffice,officeModal} = useOfficeContentPreview(a => openStoredAttachment(a, true));
   const searchParams = useClientSearchParams();
   const initialStoreId = searchParams.get("store_id") ?? undefined;
   const initialLedgerPeriod = searchParams.get("ledger_period") ?? undefined;
@@ -1129,7 +1131,8 @@ export default function FinanceReconciliationPage() {
     });
   }
 
-  async function openStoredAttachment(attachment: Attachment) {
+  async function openStoredAttachment(attachment: Attachment, skipPreview = false) {
+    if (!skipPreview && /\.(docx|xlsx)$/i.test(attachment.file_name || "")) { await openOffice(attachment); return; }
     try {
       const blob = await apiClient.attachments.download(attachment.id);
       const url = window.URL.createObjectURL(blob);
@@ -1804,6 +1807,7 @@ export default function FinanceReconciliationPage() {
 
   return (
     <AppShell title={currentStore?.name ? `${currentStore.name} · ${pageTitle}` : pageTitle} kicker={`账期：${selectedLedgerPeriod}`}>
+      {officeModal}
       {initialStoreId ? (
         <StoreLedgerWorkspaceNav
           storeId={selectedStoreId ?? initialStoreId}
