@@ -1,4 +1,5 @@
 "use client";
+import { RevenueAutoMatch } from "../../components/RevenueAutoMatch";
 
 import { Alert, Button, Card, ConfigProvider, DatePicker, Empty, Modal, Popconfirm, Select, Space, Statistic, Table, Tabs, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
@@ -630,6 +631,7 @@ export default function RevenueReconciliationPage() {
             </div>
           </div>
           <Space className="reconciliation-summary-card__actions">
+            {selectedStoreId ? <RevenueAutoMatch key={selectedStoreId} storeId={selectedStoreId} banks={allIncomeTransactions} channels={channels} onConfirmed={() => loadStoreWorkspace(selectedStoreId)} /> : null}
             <Button onClick={() => selectedStoreId && loadStoreWorkspace(selectedStoreId)}>刷新</Button>
           </Space>
         </Card>
