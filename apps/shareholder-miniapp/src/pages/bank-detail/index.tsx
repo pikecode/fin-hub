@@ -8,6 +8,7 @@ import type {
 } from "@fin-hub/shared-types";
 import { api } from "../../lib/api";
 import { previewAttachment } from "../../lib/attachments";
+import { ReceiptAttachment } from "../../components/ReceiptAttachment";
 const postingLabels: Record<string, string> = {
   bank_interest: "银行结息",
   other_income: "其他收入",
@@ -168,15 +169,7 @@ export default function Detail() {
                     <Text className="detail-money">{money(item.amount)}</Text>
                   </View>
                   {item.attachments.map((attachment) => (
-                    <Button
-                      className="receipt-link"
-                      key={attachment.id}
-                      onClick={() => preview(attachment)}
-                    >
-                      <Text className="file-badge">凭证</Text>
-                      <Text>{attachment.file_name}</Text>
-                      <Text>›</Text>
-                    </Button>
+                    <ReceiptAttachment key={attachment.id} attachment={attachment} onPreview={() => preview(attachment)} />
                   ))}
                 </View>
               ))}
