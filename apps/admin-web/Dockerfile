@@ -31,7 +31,7 @@ COPY apps/admin-web ./apps/admin-web
 RUN pnpm --filter @fin-hub/admin-web build
 
 # Always start the runtime from Node, never from a previous application image.
-FROM node:22-slim AS runner
+FROM ${NODE_BASE_IMAGE} AS runner
 WORKDIR /repo
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
