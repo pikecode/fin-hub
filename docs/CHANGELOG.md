@@ -21,6 +21,14 @@
 
 ## 2026-12-03
 
+### 1201需求阶段成果生产发布
+
+- 时间：2026-12-03 08:09（Asia/Shanghai，发布开始约），08:22完成，耗时约14分钟（含构建网络重试）。用户授权部署；源代码基线d8ad324，累计发布已实现的PC/API功能，小程序客户端不随本次发布上传。未完成的财务口径重构不在本次实现内。
+- 修改：预构建发布脚本增加--apps-only，仅更新api/admin-web且不重启依赖，切换后检查并reload Nginx刷新代理地址；Docker Hub鉴权两次超时，Node构建参数改用公共镜像源，runner同样使用NODE_BASE_IMAGE参数（仍从Node基础镜像构建，不继承应用镜像）。本地通过仓库标准Dockerfile及build-prod-images.sh构建，PC/API镜像标签deploy-20261203-accrual-groups，Linux/amd64构建完成；本地及服务器镜像规范检查通过（PC运行镜像96.3 MiB）。发布目录/opt/fin-hub/releases/deploy-20261203-accrual-groups，env.before权限600。
+- 验证及结果：bash -n、git diff --check通过；API镜像导入及190项OpenAPI路径生成通过。08:21切换后API/PC均running且重启0，首页/登录页200、20项JS/CSS资源全部200、健康正常、未登录接口401；3个门店只读计提核对接口200（15/14/12组）。切换首轮健康检查因API尚未就绪短暂502，随后独立重试全部通过；生产迁移仍20261116_0050，无新增迁移/人工业务数据修复。未做浏览器视觉或小程序真机验收；已部署，未合并/推送。证据deploy.log、smoke.log、auth-check.log及assets-check.json留发布目录。
+- 分支work/20261203-production-release-01，前备份backup/20261203-production-release-01-before（d8ad324）；完成提交创建backup/20261203-production-release-01-after，备份仅本地，未授权推送。生产旧API/PC均deploy-20261124-independent，保留旧镜像及权限600的env备份；失败只恢复目标镜像并重新检查，不默认恢复数据库。
+
+
 ### 1201需求R3计提组及明细唯一归属核对（阶段开发）
 
 - 时间：2026-12-03 07:38（Asia/Shanghai），耗时约15分钟（估算）。用户确认同一审批明细只能归属一笔计提；沿用原计提为根的调整组，同明细跨根重复关联后端拒绝。
