@@ -164,6 +164,9 @@ def propose(records, banks, channel, *, bank_ids=None, occupied_record_ids=(), o
             candidates.append({"bank_transaction_id": bank.id,
                 "revenue_record_ids": [r.id for r in chosen], "channel": channel,
                 "amount": f"{amount:.2f}", "revenue_dates": [r.revenue_date.isoformat() for r in chosen],
+                "revenue_total": f"{sum((Decimal(r.net_amount) for r in chosen), Decimal(0)):.2f}",
+                "revenue_details": [{"id": r.id, "revenue_date": r.revenue_date.isoformat(),
+                    "net_amount": f"{Decimal(r.net_amount):.2f}"} for r in chosen],
                 "bank_date": day.isoformat(), "reason": f"实收金额相等，连续{len(chosen)}天结算，最后营业日后{(day - chosen[-1].revenue_date).days}天到账"})
     safe = []
     for row in candidates:

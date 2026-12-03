@@ -33,6 +33,7 @@ interface StoreLedgerWorkspaceNavProps {
 
 const tabItems: Array<{ key: StoreLedgerTabKey; label: string; icon: any }> = [
   { key: "overview", label: "总览", icon: <DashboardOutlined /> },
+  { key: "matching", label: "审批单对账", icon: <ReconciliationOutlined /> },
   { key: "preopening", label: "筹建费用", icon: <FileTextOutlined /> },
   { key: "report", label: "财务报表", icon: <FileTextOutlined /> },
   { key: "dividend", label: "分红管理", icon: <GiftOutlined /> },
@@ -41,7 +42,6 @@ const tabItems: Array<{ key: StoreLedgerTabKey; label: string; icon: any }> = [
   { key: "approvals", label: "审批单", icon: <FileTextOutlined /> },
   { key: "revenue", label: "营业收入", icon: <WalletOutlined /> },
   { key: "revenueMatching", label: "收入对账", icon: <ReconciliationOutlined /> },
-  { key: "matching", label: "审批单对账", icon: <ReconciliationOutlined /> },
   { key: "kuailvPurchase", label: "快驴采购录入", icon: <FileTextOutlined /> },
   { key: "majorExpenseVouchers", label: "主要支出凭证录入", icon: <FileTextOutlined /> },
 ];

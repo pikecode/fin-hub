@@ -2776,9 +2776,11 @@ export default function FinanceReconciliationPage() {
                 rowKey="label"
                 dataSource={[
                   { label: "审批编号", value: approvalNoText(detailRecord) },
-                  { label: "审批单", value: detailRecord.expense_item.description },
+                  { label: "当前费用明细", value: detailRecord.expense_item.description },
                   { label: "模板", value: detailRecord.template_name || "手工支出" },
-                  { label: "金额", value: formatMoney(detailRecord.expense_item.amount) },
+                  { label: "审批单总金额（明细合计）", value: formatMoney(detailRecord.approval_instance.total_expense_amount) },
+                  { label: "当前明细金额", value: formatMoney(detailRecord.expense_item.amount) },
+                  { label: "审批单累计已匹配", value: formatMoney(detailRecord.approval_instance.confirmed_match_amount) },
                   { label: "状态", value: approvalStatusLabel(detailRecord.approval_instance.approval_status) },
                   { label: "提交时间", value: formatDateTime(detailRecord.approval_instance.submit_at) },
                   { label: "完成时间", value: formatDateTime(detailRecord.approval_instance.approved_at) },
