@@ -12,6 +12,7 @@ import type {
   MajorExpenseVoucher,
   Attachment,
   FinancialReportAppendix,
+  AccrualFollowup,
 } from "@fin-hub/shared-types";
 declare const __API_BASE_URL__: string;
 export const API_BASE_URL = __API_BASE_URL__;
@@ -128,7 +129,15 @@ export interface MobileBank {
     [key: string]: unknown;
   };
 }
+export interface MobileApproval {
+  approval: { id: string; approval_no: string | null; title: string | null; approval_status: string;
+    applicant_name: string | null; total_expense_amount: string; mapped_total_amount: string | null;
+    submit_at: string | null; approved_at: string | null };
+  expense_items: { id: string; description: string; category_l1: string | null; category_l2: string | null; amount: string; date: string }[];
+}
 export const api = {
+  accrualFollowup: (id: string, period: string) => request<AccrualFollowup>(`/accrual-followup?store_id=${encodeURIComponent(id)}&period=${encodeURIComponent(period)}`),
+  approval: (id: string) => request<MobileApproval>(`/approvals/${encodeURIComponent(id)}`),
   login: (username: string, password: string) =>
     request<{ token: string; user: CurrentUser }>("/login", {
       username,

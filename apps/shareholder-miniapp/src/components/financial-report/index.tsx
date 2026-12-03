@@ -12,6 +12,7 @@ import type { ReportCategory, ReportGroup } from "@fin-hub/shared-utils";
 import type { FinancialReportAppendix } from "@fin-hub/shared-types";
 import { api, MobileReport } from "../../lib/api";
 import "./index.css";
+import AccrualReview from "../accrual-followup";
 
 const cash = (value: unknown) =>
   value == null ? "—" : formatMoney(String(value));
@@ -295,6 +296,7 @@ export default function FinancialReport({ data }: { data: MobileReport }) {
       )}
       {tab === 1 && (
         <>
+          <AccrualReview key={`${storeId}:${period}`} storeId={storeId} period={period} initial={s.previous_accrual_followup} />
           <View className="section report-card">
             <View className="report-line">
               <Text className="section-title">支出排行</Text>
