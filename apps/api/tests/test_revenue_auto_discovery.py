@@ -65,21 +65,24 @@ def test_auto_discovers_all_banks_and_confirms_together_without_bank_ids(client,
 
 def test_history_is_store_scoped_and_ambiguous_identity_stays_manual(client, session):
     store=setup(client,session)
-    income(session,store,'r',1,'100','扫码收款')
-    bank(session,store,'candidate',2,'100',name='北京钱袋宝支付技术有限公司',account='masked123',summary='自动提现+2026-10')
+    income(session,store,'r',4,'100','扫码收款')
+    bank(session,store,'candidate',5,'100',name='北京钱袋宝支付技术有限公司',account='masked123',summary='自动提现+2026-10')
     old=bank(session,store,'old',2,'50',month=9,name='北京钱袋宝支付技术有限公司',account='masked123',summary='自动提现+2026-09',matched_amount=50)
     session.flush()
     session.add(RevenueBankMatch(bank_transaction_id=old.id,channel='扫码收款',revenue_start_date=date(2026,9,1),
         revenue_end_date=date(2026,9,1),amount=50,status='confirmed'))
     session.commit()
-    result=preview(client,body(store,'扫码收款'))
+    payload=body(store,'扫码收款',end='2026-10-04')
+    result=preview(client,payload)
     assert len(result['proposals'])==1
-    assert result['proposals'][0]['channel_reason']=='同店已确认流水特征一致'
+    assert '同店钱袋宝账户历史候选' in result['proposals'][0]['channel_reason']
     old2=bank(session,store,'old2',3,'60',month=9,name=old.counterparty_name,account=old.counterparty_account,summary=old.summary,matched_amount=60)
     session.flush()
     session.add(RevenueBankMatch(bank_transaction_id=old2.id,channel='美团团购',revenue_start_date=date(2026,9,2),revenue_end_date=date(2026,9,2),amount=60,status='confirmed'))
+    session.add(RevenueChannel(name='美团团购'))
+    income(session,store,'competing',2,'100','美团团购')
     session.commit()
-    assert not preview(client,body(store,'扫码收款'))['proposals']
+    assert not preview(client,payload)['proposals']
 
 
 def test_cross_month_discovery_and_stale_identity_revalidated(client, session):
@@ -117,3 +120,27 @@ def test_pending_match_is_excluded_even_when_bank_matched_total_is_zero(client, 
     assert not result['proposals'] and result['scanned_bank_count']==0
     match.status='rejected';session.commit()
     assert len(preview(client,body(store))['proposals'])==1
+
+
+def test_fifteen_day_settlement_can_be_confirmed_atomically(client, session):
+    store=setup(client,session)
+    session.add(RevenueChannel(name='美团团购'))
+    for day in range(1,16):
+        income(session,store,'r'+str(day),day,'10','美团团购')
+    bank(session,store,'long',18,'150',summary='美团团购')
+    session.commit()
+    payload=body(store,'美团团购',end='2026-10-15')
+    result=preview(client,payload)
+    assert len(result['proposals'])==1 and len(result['proposals'][0]['revenue_record_ids'])==15
+    response=client.post('/api/matches/revenue/auto-confirm',json={**payload,'proposals':result['proposals'],'request_key':'fifteen-days'})
+    assert response.status_code==200,response.text
+    match=session.get(RevenueBankMatch,response.json()['data']['match_ids'][0])
+    assert match.revenue_start_date==date(2026,10,1) and match.revenue_end_date==date(2026,10,15)
+    assert not preview(client,payload)['proposals']
+
+
+def test_channel_with_no_store_income_has_explicit_zero_record_count(client, session):
+    store=setup(client,session)
+    session.add(RevenueChannel(name='美团点评买单'));session.commit()
+    result=preview(client,body(store,'美团点评买单'))
+    assert result['record_count']==0 and result['available_record_count']==0 and not result['proposals']

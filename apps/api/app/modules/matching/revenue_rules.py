@@ -9,9 +9,10 @@ RULES = {
     "抖音团购": ({1, 2}, False),
     "扫码收款": ({1}, False),
     "美团团购": ({3}, True),
-    "美团点评买单": ({3}, True),
-    "一键买单（尾款）": ({3}, True),
+    "美团点评买单": ({1, 2}, True),
+    "一键买单（尾款）": ({1, 2}, True),
 }
+MAX_SETTLEMENT_DAYS = 15
 
 CHANNEL_FAMILIES = {
     "抖音团购": "douyin", "扫码收款": "scan", "美团团购": "meituan_group",
@@ -54,7 +55,51 @@ def channel_evidence(banks, history):
     return result
 
 
-def propose(records, banks, channel, *, bank_ids=None, occupied_record_ids=(), occupied_bank_ids=()):
+def channel_candidates(banks, history):
+    """Shared Qian Dai Bao accounts require cross-channel amount/date validation."""
+    strict = channel_evidence(banks, history)
+    accounts = defaultdict(set)
+    for bank, channel in history:
+        if '钱袋宝' in normalized(bank.counterparty_name) and normalized(bank.counterparty_account):
+            accounts[(bank.store_id, normalized(bank.counterparty_account))].add(CHANNEL_FAMILIES.get(channel, 'other:' + channel))
+    result = {bid: ({family}, reason) for bid, (family, reason) in strict.items()}
+    for bank in banks:
+        if '钱袋宝' not in normalized(bank.counterparty_name):
+            continue
+        # Explicit conflicting platform descriptions never fall back to an account.
+        text = normalized(bank.summary)
+        if any(word in text for word in ('抖音', '扫码', '美团团购', '美团买单', '点评买单', '一键买单')):
+            continue
+        prior = accounts.get((bank.store_id, normalized(bank.counterparty_account)), set())
+        if prior:
+            if prior <= {'scan', 'meituan_group', 'meituan_tail'}:
+                result[bank.id] = (prior, '同店钱袋宝账户历史候选，跨渠道金额及日期唯一校验')
+            else:
+                result.pop(bank.id, None)
+    return result
+
+
+def recommend(records, banks, channel, evidence, *, occupied_record_ids=(), occupied_bank_ids=(), offsets_by_channel=None):
+    """Only recommend a shared-provider bank when exactly one channel can explain it."""
+    all_rows, conflicts = [], set()
+    selected_conflicts = set()
+    for candidate_channel in RULES:
+        eligible = {bid for bid, (families, _) in evidence.items() if CHANNEL_FAMILIES[candidate_channel] in families}
+        found = propose(records, banks, candidate_channel, bank_ids=eligible,
+            occupied_record_ids=occupied_record_ids, occupied_bank_ids=occupied_bank_ids,
+            settlement_offsets=(offsets_by_channel or {}).get(candidate_channel))
+        all_rows.extend(found['proposals']); conflicts.update(found['ambiguous_bank_ids'])
+        if candidate_channel == channel:
+            selected_conflicts.update(found['ambiguous_bank_ids'])
+    counts = Counter(p['bank_transaction_id'] for p in all_rows)
+    conflicts.update(bid for bid, count in counts.items() if count > 1)
+    selected = [p for p in all_rows if p['channel'] == channel]
+    selected_conflicts.update(p['bank_transaction_id'] for p in selected if p['bank_transaction_id'] in conflicts)
+    return {'proposals': [p for p in selected if p['bank_transaction_id'] not in conflicts],
+        'ambiguous_bank_ids': sorted(selected_conflicts), 'reason': None}
+
+
+def propose(records, banks, channel, *, bank_ids=None, occupied_record_ids=(), occupied_bank_ids=(), settlement_offsets=None):
     """Exact cents and unique groups only; no arbitrary subset-sum or date fallback.
 
     bank_ids is a server-classified channel scope (or legacy finance selection).
@@ -65,12 +110,15 @@ def propose(records, banks, channel, *, bank_ids=None, occupied_record_ids=(), o
     if bank_ids is None:
         return {"proposals": [], "ambiguous_bank_ids": [], "reason": "请先确认该渠道的银行流水范围"}
     offsets, combine = RULES[channel]
+    offsets = set(settlement_offsets) if settlement_offsets else offsets
+    if any(not 0 < offset < 7 for offset in offsets):
+        raise ValueError('到账间隔须为最后营业日后1至6天')
     occupied_records, occupied_banks = set(occupied_record_ids), set(occupied_bank_ids)
     available = [r for r in records if r.channel == channel and r.id not in occupied_records
-                 and not r.is_bank_direct and Decimal(r.net_amount) > 0]
-    by_day = defaultdict(lambda: defaultdict(list))
+                 and not r.is_bank_direct and Decimal(r.net_amount) >= 0]
+    by_day = defaultdict(list)
     for record in available:
-        by_day[(record.store_id, record.revenue_date)][Decimal(record.net_amount)].append(record)
+        by_day[(record.store_id, record.revenue_date)].append(record)
     candidates, ambiguous, record_counts = [], set(), Counter()
     for bank in sorted(banks, key=lambda b: b.id):
         if bank.id not in bank_ids or bank.id in occupied_banks or bank.direction != "income":
@@ -83,21 +131,32 @@ def propose(records, banks, channel, *, bank_ids=None, occupied_record_ids=(), o
         if amount <= 0:
             continue
         day = bank.occurred_at.date()
-        count, chosen, involved = 0, None, set()
+        count, chosen, involved, seen = 0, None, set(), set()
         for offset in sorted(offsets):
-            singles = by_day.get((bank.store_id, day - timedelta(days=offset)), {}).get(amount, [])
-            if singles:
-                count += len(singles); chosen = (singles[0],)
-                involved.update(r.id for r in singles)
-            if combine and 0 <= offset + 1 < 7:
-                first = by_day.get((bank.store_id, day - timedelta(days=offset + 1)), {})
-                second = by_day.get((bank.store_id, day - timedelta(days=offset)), {})
-                for value, left in first.items():
-                    right = second.get(amount - value, [])
-                    if right:
-                        count += len(left) * len(right); chosen = (left[0], right[0])
-                        involved.update(r.id for r in left)
-                        involved.update(r.id for r in right)
+            end = day - timedelta(days=offset)
+            low, high, duplicate = Decimal(0), Decimal(0), False
+            sequence, possible_ids = [], set()
+            for length in range(1, (MAX_SETTLEMENT_DAYS if combine else 1) + 1):
+                rows = by_day.get((bank.store_id, end - timedelta(days=length - 1)), [])
+                if not rows:
+                    break  # Missing or already-occupied dates are never assumed to be zero.
+                values = [Decimal(r.net_amount) for r in rows]
+                low += min(values); high += max(values); duplicate |= len(rows) != 1
+                possible_ids.update(r.id for r in rows); sequence.append(rows[0])
+                if low > amount:
+                    break
+                if duplicate:
+                    # Duplicate daily data is a source anomaly, not permission to
+                    # pick arbitrary subsets. Conservatively send feasible ranges to review.
+                    if low <= amount <= high:
+                        count += 2; involved.update(possible_ids)
+                elif low == amount and values[0] > 0:
+                    # Ignore equivalent boundaries created by leading zero days.
+                    group = tuple(reversed(sequence))
+                    cash_ids = tuple(r.id for r in group if Decimal(r.net_amount) > 0)
+                    if cash_ids not in seen:
+                        seen.add(cash_ids); count += 1; chosen = group
+                    involved.update(possible_ids)
         record_counts.update(involved)
         if count > 1:
             ambiguous.add(bank.id)
@@ -105,7 +164,7 @@ def propose(records, banks, channel, *, bank_ids=None, occupied_record_ids=(), o
             candidates.append({"bank_transaction_id": bank.id,
                 "revenue_record_ids": [r.id for r in chosen], "channel": channel,
                 "amount": f"{amount:.2f}", "revenue_dates": [r.revenue_date.isoformat() for r in chosen],
-                "bank_date": day.isoformat(), "reason": "实收金额相等，渠道日期规则吻合"})
+                "bank_date": day.isoformat(), "reason": f"实收金额相等，连续{len(chosen)}天结算，最后营业日后{(day - chosen[-1].revenue_date).days}天到账"})
     safe = []
     for row in candidates:
         if any(record_counts[rid] != 1 for rid in row["revenue_record_ids"]):
