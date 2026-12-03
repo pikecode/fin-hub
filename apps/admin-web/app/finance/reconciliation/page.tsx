@@ -1,4 +1,7 @@
 "use client";
+import { ApprovalAmountCheck } from "../../components/ApprovalAmountCheck";
+import { ApprovalFormContent } from "../../components/ApprovalFormContent";
+import { approvalFormPayload } from "../../lib/approvalForm";
 import { useOfficeContentPreview } from "../../components/OfficeContentPreview";
 import { approvalStatusMeta } from "../../lib/approvalStatus";
 
@@ -174,12 +177,7 @@ function formatRecommendationScore(score: string) {
 }
 
 function approvalStatusLabel(status?: string | null) {
-  const value = (status || "").toLowerCase();
-  if (!value) return "-";
-  if (["agree", "approved", "completed", "finish", "success"].includes(value)) return "已完成";
-  if (["reject", "rejected", "refused", "deny"].includes(value)) return "已拒绝";
-  if (["pending", "processing", "running", "submit"].includes(value)) return "处理中";
-  return status || "-";
+  return approvalStatusMeta(status).label;
 }
 
 function isReconciliationRecord(record: ApprovalLike): record is ReconciliationRecord {
@@ -189,7 +187,7 @@ function isReconciliationRecord(record: ApprovalLike): record is ReconciliationR
 function parseApprovalPayload(instance?: ApprovalInstance | null) {
   if (!instance?.raw_payload) return null;
   try {
-    const parsed = JSON.parse(instance.raw_payload);
+    const parsed = approvalFormPayload(instance.raw_payload);
     return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
   } catch {
     return null;
@@ -235,34 +233,6 @@ function externalAttachmentUrl(attachment: Attachment) {
   } catch {
     return /^https?:\/\//i.test(value) ? value : null;
   }
-}
-
-function parseDingTalkTableValue(value: unknown): DingTalkTableRow[] {
-  if (!value) return [];
-  let source = value;
-  if (typeof source === "string") {
-    try {
-      source = JSON.parse(source);
-    } catch {
-      return [];
-    }
-  }
-  if (!Array.isArray(source)) return [];
-  return source
-    .map((row) => {
-      if (!row || typeof row !== "object") return null;
-      const cells = (row as Record<string, unknown>).rowValue ?? (row as Record<string, unknown>).row_value;
-      if (!Array.isArray(cells)) return null;
-      const parsed: DingTalkTableRow = {};
-      cells.forEach((cell) => {
-        if (!cell || typeof cell !== "object") return;
-        const item = cell as Record<string, unknown>;
-        const label = item.label ?? item.name ?? item.title ?? item.key;
-        if (label) parsed[String(label)] = item.value ?? item.ext_value ?? item.extValue ?? "";
-      });
-      return parsed;
-    })
-    .filter((row): row is DingTalkTableRow => Boolean(row));
 }
 
 function renderApprovalValue(value: unknown) {
@@ -331,6 +301,8 @@ function sortTemplates(templates: ApprovalTemplate[]) {
 }
 
 export default function FinanceReconciliationPage() {
+  const [clientReady, setClientReady] = useState(false);
+  useEffect(() => { setClientReady(true); }, []);
   const {openOffice,officeModal} = useOfficeContentPreview(a => openStoredAttachment(a, true));
   const searchParams = useClientSearchParams();
   const initialStoreId = searchParams.get("store_id") ?? undefined;
@@ -482,18 +454,6 @@ export default function FinanceReconciliationPage() {
     () => majorExpenseVouchers.reduce((total, item) => total + Number(item.display_amount || 0), 0),
     [majorExpenseVouchers],
   );
-  const detailPayload = useMemo(() => parseApprovalPayload(detailRecord?.approval_instance), [detailRecord]);
-  const detailFields = useMemo<DingTalkField[]>(() => {
-    const fields = detailPayload?.form_component_values ?? detailPayload?.formComponentValues;
-    return Array.isArray(fields) ? fields.filter((field) => field && typeof field === "object") : [];
-  }, [detailPayload]);
-  const detailTables = detailFields
-    .map((field) => ({
-      name: String(field.name ?? field.label ?? "表格"),
-      rows: parseDingTalkTableValue(field.value ?? field.ext_value ?? field.extValue),
-    }))
-    .filter((table) => table.rows.length);
-  const detailNormalFields = detailFields.filter((field) => !parseDingTalkTableValue(field.value ?? field.ext_value ?? field.extValue).length);
   const sortedDetailExpenseItems = useMemo(
     () =>
       [...detailExpenseItems].sort((left, right) => {
@@ -966,13 +926,14 @@ export default function FinanceReconciliationPage() {
     }
     async function loadDetailExpenseItems(currentApprovalId: string) {
       try {
-        const [page, approval] = await Promise.all([
+        const [page, approval] = await Promise.allSettled([
           fetchApprovalExpenseItems(currentApprovalId),
           apiClient.dingtalk.readApprovalInstance(currentApprovalId),
         ]);
         if (!ignore) {
-          setDetailExpenseItems(page.items);
-          setDetailRecord((record) => record?.approval_instance?.id === currentApprovalId ? { ...record, approval_instance: approval } : record);
+          if (approval.status === "fulfilled") setDetailRecord((record) => record?.approval_instance?.id === currentApprovalId ? { ...record, approval_instance: approval.value } : record);
+          if (page.status === "fulfilled") setDetailExpenseItems(page.value.items);
+          if (approval.status === "rejected" || page.status === "rejected") message.warning("部分审批详情加载失败，已保留可用内容，请重新打开重试");
         }
       } catch (error) {
         if (!ignore) {
@@ -2791,33 +2752,8 @@ export default function FinanceReconciliationPage() {
                 ]}
               />
             </Card>
-            <Card size="small" title="表单字段">
-              <Table
-                size="small"
-                pagination={false}
-                rowKey={(record) => String(record.id ?? record.name ?? record.label)}
-                dataSource={detailNormalFields}
-                columns={[
-                  { title: "字段", width: 180, render: (_, record) => String(record.name ?? record.label ?? record.id ?? "-") },
-                  { title: "值", render: (_, record) => renderApprovalValue(record.value ?? record.ext_value ?? record.extValue) },
-                ]}
-              />
-            </Card>
-            {detailTables.map((table) => {
-              const keys = Array.from(new Set(table.rows.flatMap((row) => Object.keys(row))));
-              return (
-                <Card size="small" title={`${table.name}明细`} key={table.name}>
-                  <Table
-                    size="small"
-                    rowKey={(_, index) => `${table.name}-${index}`}
-                    pagination={false}
-                    dataSource={table.rows}
-                    scroll={{ x: Math.max(keys.length * 160, 760) }}
-                    columns={keys.map((key) => ({ title: key, dataIndex: key, width: 180, render: renderApprovalValue }))}
-                  />
-                </Card>
-              );
-            })}
+            <ApprovalAmountCheck approval={detailRecord.approval_instance} />
+                <ApprovalFormContent raw={detailRecord.approval_instance.raw_payload} renderValue={renderApprovalValue} />
           </Space>
         ) : (
           <Alert type="info" showIcon message="这条记录没有关联钉钉审批详情" />
@@ -2836,7 +2772,7 @@ export default function FinanceReconciliationPage() {
         title="编辑主要支出凭证"
         open={Boolean(editingMajorExpenseVoucher)}
         width={720}
-        forceRender
+        forceRender={clientReady}
         maskClosable={false}
         closable={!isMajorExpenseVoucherLoading}
         keyboard={!isMajorExpenseVoucherLoading}

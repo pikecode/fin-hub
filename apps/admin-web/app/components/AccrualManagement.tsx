@@ -5,6 +5,7 @@ import dayjs from "dayjs";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ApprovalInstance, ExpenseCategory, Ledger } from "@fin-hub/shared-types";
 import { formatMoney } from "@fin-hub/shared-utils";
+import { ApprovalDetailDrawer } from "./ApprovalDetailDrawer";
 import { AccrualDocumentEditor } from "./AccrualDocumentEditor";
 import { RecordImages } from "./RecordImages";
 import { apiClient } from "../lib/api";
@@ -15,6 +16,7 @@ interface Link { entry_id?: string | null; detail_selection_json?: string; id: s
 const labels = { accrual: "计提", supplement: "补提", reversal: "冲销" };
 
 export function AccrualManagement({ storeId, period, onChanged }: { storeId: string; period: string; onChanged: () => Promise<void> }) {
+  const [detailApprovalId, setDetailApprovalId] = useState<string | null>(null);
   const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>();
@@ -75,7 +77,7 @@ export function AccrualManagement({ storeId, period, onChanged }: { storeId: str
       if (id === searchRequest.current) setApprovals(result.items);
     } catch (e) { message.error(e instanceof Error ? e.message : "审批搜索失败"); }
   }
-  useEffect(() => { void load(); setMode(null); setRevoke(null); setRemoving(null); return () => { ++request.current; ++searchRequest.current; }; }, [storeId, period]);
+  useEffect(() => { void load(); setDetailApprovalId(null); setMode(null); setRevoke(null); setRemoving(null); return () => { ++request.current; ++searchRequest.current; }; }, [storeId, period]);
   useEffect(() => { setAll(true); }, [storeId]);
 
   function open(next: NonNullable<typeof mode>, root?: Entry) {
@@ -128,6 +130,7 @@ export function AccrualManagement({ storeId, period, onChanged }: { storeId: str
     } catch (e) { setError(e instanceof Error ? e.message : "保存失败"); }
     finally { setBusy(false); }
   }
+  const groupById = new Map(groups.map(group => [group.original_id, group]));
   const selected = roots.find(row => row.id === selectedOriginal);
   return <Space direction="vertical" style={{ width: "100%" }} size="middle">
     <Alert type="info" showIcon message="计提先确认费用，审批和付款后续关联；补提增加支出，冲销减少支出。正式报表以封账为准。" />
@@ -135,32 +138,33 @@ export function AccrualManagement({ storeId, period, onChanged }: { storeId: str
     <Space wrap><AccrualDocumentEditor storeId={storeId} period={period} options={categoryOptions} onChanged={async () => { await load(); await onChanged(); }} /><Button type="primary" disabled={loading} onClick={() => open("accrual")}>新增计提</Button><Button onClick={() => { setAll(!all); }}>{all ? "查看当前账期" : "查看全部账期"}</Button><Button onClick={() => void load()}>刷新</Button><Tag>{all ? "全部账期" : period}</Tag></Space>
     <Select allowClear placeholder="计提核对状态" value={statusFilter} style={{width:180,margin:12}} onChange={setStatusFilter} options={[{value:"unlinked",label:"未关联"},{value:"difference",label:"有差额"},{value:"matched",label:"完全匹配审批"},{value:"needs_review",label:"待复核"}]} />
     <Typography.Paragraph type="secondary">同一审批费用明细只能归属一笔原计提，补提/冲销归在原计提下，默认展开，并可分别关联审批。同组重复引用同一明细只核对一次。金额为全组全部月份合计；当前账期视图保留该月涉及的整个计提组。核对状态不等于银行付款状态。</Typography.Paragraph>
-    <Table<Entry> rowKey="id" loading={loading} expandable={{expandedRowKeys:expandedKeys,onExpandedRowsChange:keys=>setExpandedKeys(keys.map(String))}} dataSource={roots.map(root=>({...root,children:entries.filter(e=>e.original_id===root.id)})).filter(root=>(all||root.period===period||root.children.some(e=>e.period===period))&&(!statusFilter||groups.find(g=>g.original_id===root.id)?.status===statusFilter))} scroll={{ x: 1000 }} columns={[
-      { title: "入账月份", dataIndex: "period" },
-      { title: "计提单", render: (_, row) => row.document_id ? row.document_id.slice(0, 8) : "单明细" },
-      { title: "类型", render: (_, row) => <Tag color={row.entry_type === "reversal" ? "red" : "blue"}>{labels[row.entry_type]}</Tag> },
-      { title: "费用分类", render: (_, row) => `${row.category_l1} / ${row.category_l2}` },
-      { title: "金额", render: (_, row) => formatMoney((row.entry_type === "reversal" ? -1 : 1) * Number(row.amount)) },
-      { title: "备注 / 原计提", render: (_, row) => <>{row.remark}{row.original_id ? <Typography.Paragraph type="secondary">{roots.find(root => root.id === row.original_id)?.remark || row.original_id}</Typography.Paragraph> : null}</> },
-      { title: "有效计提 / 关联审批金额（全部月份）", render: (_, row) => row.entry_type === "accrual" ? `${formatMoney(effective(row))} / ${groups.find(g=>g.original_id===row.id)?.actual_amount == null ? "待核对" : formatMoney(groups.find(g=>g.original_id===row.id)!.actual_amount!)}` : "—" },
-      { title: "核对状态 / 差额", render: (_,row) => {if(row.entry_type!=="accrual")return "—";const group=groups.find(g=>g.original_id===row.id);return group?<><Tag>{({matched:"完全匹配审批",difference:"有差额",unlinked:"未关联",needs_review:"待复核"} as Record<string,string>)[group.status]}</Tag><div>{group.actual_amount===null?"审批金额待复核":`关联审批 ${formatMoney(group.actual_amount)} · 差额 ${formatMoney(group.difference||"0")}`}</div>{group.reasons.join("；")}</>:"待加载";} },
-      { title: "操作", render: (_, row) => <Space><Button size="small" onClick={() => setImages(row)}>图片凭证</Button><Button size="small" disabled={ledgers.find(ledger => ledger.period === row.period)?.status !== "open"} onClick={() => openEdit(row)}>编辑</Button><Button size="small" danger disabled={ledgers.find(ledger => ledger.period === row.period)?.status !== "open"} onClick={() => { setRemoving(row); setDeleteReason(""); }}>删除</Button>{row.entry_type === "accrual" ? <><Button size="small" onClick={() => open("supplement", row)}>补提</Button><Button size="small" danger onClick={() => open("reversal", row)}>冲销</Button></> : null}<Button size="small" onClick={() => open("link", row)}>关联审批</Button></Space> },
+    <Table<Entry> rowKey="id" loading={loading} expandable={{expandedRowKeys:expandedKeys,onExpandedRowsChange:keys=>setExpandedKeys(keys.map(String))}} dataSource={roots.map(root=>({...root,children:entries.filter(e=>e.original_id===root.id)})).filter(root=>(all||root.period===period||root.children.some(e=>e.period===period))&&(!statusFilter||groups.find(g=>g.original_id===root.id)?.status===statusFilter))} scroll={{ x: 2000 }} columns={[
+      { title: "入账月份", width: 100, dataIndex: "period" },
+      { title: "计提单", width: 100, render: (_, row) => row.document_id ? row.document_id.slice(0, 8) : "单明细" },
+      { title: "类型", width: 90, render: (_, row) => <Tag color={row.entry_type === "reversal" ? "red" : "blue"}>{labels[row.entry_type]}</Tag> },
+      { title: "费用分类", width: 170, render: (_, row) => `${row.category_l1} / ${row.category_l2}` },
+      { title: "金额", width: 130, render: (_, row) => formatMoney((row.entry_type === "reversal" ? -1 : 1) * Number(row.amount)) },
+      { title: "备注 / 原计提", width: 220, render: (_, row) => <>{row.remark}{row.original_id ? <Typography.Paragraph type="secondary">{roots.find(root => root.id === row.original_id)?.remark || row.original_id}</Typography.Paragraph> : null}</> },
+      { title: "有效计提 / 关联审批金额（全部月份）", width: 220, render: (_, row) => row.entry_type === "accrual" ? `${formatMoney(effective(row))} / ${groups.find(g=>g.original_id===row.id)?.actual_amount == null ? "待核对" : formatMoney(groups.find(g=>g.original_id===row.id)!.actual_amount!)}` : "—" },
+      { title: "关联审批", width: 240, render: (_, row) => <Space direction="vertical">{links.filter(link => link.active && (link.entry_id || link.original_id) === row.id).map(link => <Typography.Link key={link.id} onClick={() => setDetailApprovalId(link.approval_id)}>{link.approval_no || link.approval_id}</Typography.Link>)}</Space> },
+      { title: "核对状态 / 差额", width: 260, render: (_,row) => {if(row.entry_type!=="accrual")return "—";const group=groupById.get(row.id);return group?<><Tag color={({ matched: "green", difference: "red", unlinked: "default", needs_review: "orange" } as Record<string, string>)[group.status]}>{({matched:"完全匹配审批",difference:"有差额",unlinked:"未关联",needs_review:"待复核"} as Record<string,string>)[group.status]}</Tag><div style={{ fontWeight: 600, color: group.status === "difference" ? "#cf1322" : undefined }}>{group.actual_amount===null?"审批金额待复核":`关联审批 ${formatMoney(group.actual_amount)} · 差额 ${formatMoney(group.difference||"0")}`}</div>{group.reasons.join("；")}</>:"待加载";} },
+      { title: "操作", width: 420, render: (_, row) => <Space><Button size="small" onClick={() => setImages(row)}>图片凭证</Button><Button size="small" disabled={ledgers.find(ledger => ledger.period === row.period)?.status !== "open"} onClick={() => openEdit(row)}>编辑</Button><Button size="small" danger disabled={ledgers.find(ledger => ledger.period === row.period)?.status !== "open"} onClick={() => { setRemoving(row); setDeleteReason(""); }}>删除</Button>{row.entry_type === "accrual" ? <><Button size="small" onClick={() => open("supplement", row)}>补提</Button><Button size="small" danger onClick={() => open("reversal", row)}>冲销</Button></> : null}<Button size="small" onClick={() => open("link", row)}>关联审批</Button></Space> },
     ]} />
     <Typography.Title level={5}>审批计提覆盖记录</Typography.Title>
     <Table<Link> rowKey="id" dataSource={links} columns={[
       { title: "关联记录", render: (_, row) => { const target = entries.find(entry => entry.id === (row.entry_id || row.original_id)); return target ? `${labels[target.entry_type]} · ${target.period} · ${target.remark}` : row.entry_id || row.original_id; } },
-      { title: "审批", render: (_, row) => row.approval_no || approvals.find(a => a.id === row.approval_id)?.approval_no || row.approval_id },
+      { title: "审批", render: (_, row) => <Typography.Link onClick={() => setDetailApprovalId(row.approval_id)}>{row.approval_no || approvals.find(a => a.id === row.approval_id)?.approval_no || row.approval_id}</Typography.Link> },
       { title: "入账处理", render: (_, row) => row.detail_selection_json ? `选定明细不入账（${JSON.parse(row.detail_selection_json).length} 项）` : row.whole_approval ? `整单不入账（关联时 ${formatMoney(row.amount)}）` : `历史部分覆盖 ${formatMoney(row.amount)}` }, { title: "原因", dataIndex: "remark" },
       { title: "状态", render: (_, row) => row.active ? "有效" : "已解除" },
       { title: "操作", render: (_, row) => <Button disabled={!row.active} danger size="small" onClick={() => { setReason(""); setRevoke(row); }}>解除覆盖</Button> },
     ]} />
-    <Modal title={editing ? `编辑${labels[editing.entry_type]}` : mode === "link" ? "关联已计提审批费用" : mode ? labels[mode] : "计提"} open={!!mode} onCancel={() => !busy && setMode(null)} confirmLoading={busy} onOk={() => void save()} maskClosable={!busy} closable={!busy}>
+    <Modal title={editing ? `编辑${labels[editing.entry_type]}` : mode === "link" ? "关联已计提审批费用" : mode ? labels[mode] : "计提"} width={760} open={!!mode} onCancel={() => !busy && setMode(null)} confirmLoading={busy} onOk={() => void save()} maskClosable={!busy} closable={!busy}>
       {error ? <Alert type="error" message={error} /> : null}
       {editing ? <Alert showIcon type="info" style={{ marginBottom: 16 }} message="仅可编辑未封账记录，修改会保留审计记录。" description="修改分类会同步更新原计提及同组补提、冲销；同组存在封账记录或有效审批覆盖时不可修改分类。" /> : null}
       <Form name="accrual-entry" form={form} layout="vertical" disabled={busy}>
-        {mode !== "accrual" ? <Form.Item name="original_id" label="原计提" rules={[{ required: true }]}><Select disabled={!!editing} onChange={value => { if (mode === "link") { form.setFieldsValue({ entry_id: value, expense_item_ids: [], approval_id: undefined }); setDetailChoices([]); } }} showSearch optionFilterProp="label" options={roots.map(row => ({ value: row.id, label: `${row.period} · ${row.remark} · 关联审批 ${(groups.find(group => group.original_id === row.id)?.actual_amount == null ? "待核对" : formatMoney(groups.find(group => group.original_id === row.id)!.actual_amount!))}` }))} /></Form.Item> : null}
+        {mode !== "accrual" ? <Form.Item name="original_id" label="原计提" rules={[{ required: true }]}><Select popupMatchSelectWidth={720} optionRender={option => <div style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>{option.label}</div>} disabled={!!editing} onChange={value => { if (mode === "link") { form.setFieldsValue({ entry_id: value, expense_item_ids: [], approval_id: undefined }); setDetailChoices([]); } }} showSearch optionFilterProp="label" options={roots.map(row => ({ value: row.id, label: `${row.period} · ${row.remark} · 关联审批 ${(groups.find(group => group.original_id === row.id)?.actual_amount == null ? "待核对" : formatMoney(groups.find(group => group.original_id === row.id)!.actual_amount!))}` }))} /></Form.Item> : null}
         {selected ? <Typography.Paragraph type="secondary">原分类：{selected.category_l1} / {selected.category_l2}；有效金额 {formatMoney(effective(selected))}</Typography.Paragraph> : null}
-        {mode === "link" ? <Form.Item name="entry_id" label="关联到哪笔记录" rules={[{ required: true }]}><Select onChange={() => { form.setFieldsValue({ expense_item_ids: [], approval_id: undefined }); setDetailChoices([]); }} options={entries.filter(row => row.id === selectedOriginal || row.original_id === selectedOriginal).map(row => ({ value: row.id, label: `${labels[row.entry_type]} · ${row.period} · ${row.remark}` }))} /></Form.Item> : null}
+        {mode === "link" ? <Form.Item name="entry_id" label="关联到哪笔记录" rules={[{ required: true }]}><Select popupMatchSelectWidth={720} optionRender={option => <div style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>{option.label}</div>} onChange={() => { form.setFieldsValue({ expense_item_ids: [], approval_id: undefined }); setDetailChoices([]); }} options={entries.filter(row => row.id === selectedOriginal || row.original_id === selectedOriginal).map(row => ({ value: row.id, label: `${labels[row.entry_type]} · ${row.period} · ${row.remark}` }))} /></Form.Item> : null}
         {mode === "link" ? <><Form.Item name="link_scope" label="关联范围" initialValue="whole"><Select options={[{ value: "whole", label: "整张审批单" }, { value: "details", label: "勾选审批明细" }]} /></Form.Item>
         <Form.Item noStyle shouldUpdate={(a,b) => a.link_scope !== b.link_scope}>{({ getFieldValue }) => getFieldValue("link_scope") === "details" ? <>
           <Form.Item name="approval_id" label="审批单" rules={[{ required: true }]}><Select showSearch filterOption={false} onSearch={value => void searchApprovals(value)} options={approvals.map(a => ({ value: a.id, label: a.approval_no || a.title || a.id }))} onChange={async value => { form.setFieldValue("expense_item_ids", []); setDetailChoices([]); try { const choices = await apiClient.request<typeof detailChoices>(`/api/accruals/approval-details/${value}?entry_id=${encodeURIComponent(selectedEntry || selectedOriginal)}`); if (form.getFieldValue("approval_id") === value && form.getFieldValue("entry_id") === selectedEntry) setDetailChoices(choices); } catch(e) { message.error(e instanceof Error ? e.message : "明细加载失败"); } }} /></Form.Item>
@@ -172,6 +176,7 @@ export function AccrualManagement({ storeId, period, onChanged }: { storeId: str
         <Form.Item name="remark" label="备注 / 原因" rules={[{ required: true, whitespace: true }]}><Input.TextArea maxLength={2000} /></Form.Item>
       </Form>
     </Modal>
+    {detailApprovalId ? <ApprovalDetailDrawer key={detailApprovalId} approvalId={detailApprovalId} onClose={() => setDetailApprovalId(null)} /> : null}
     <Modal title="计提图片凭证" open={!!images} footer={null} onCancel={() => setImages(null)}>{images && <RecordImages resourceType="expense_item" resourceId={images.id} readonly={ledgers.find(l => l.period === images.period)?.status !== "open"} />}</Modal>
     <Modal title="删除计提 / 调整记录" open={!!removing} confirmLoading={busy} okText="确认删除" okButtonProps={{ danger: true }} onCancel={() => !busy && setRemoving(null)} onOk={async () => {
       if (!removing || busy) return;

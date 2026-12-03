@@ -1197,6 +1197,7 @@ export interface BankImportPreviewResult {
 }
 
 export interface ApprovalInstance {
+  mapped_total_amount?: string | null;
   store_issue?: string | null;
   title?: string | null;
   expense_scope?: "operating" | "preopening";

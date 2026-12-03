@@ -1,4 +1,7 @@
 "use client";
+import { ApprovalAmountCheck } from "../components/ApprovalAmountCheck";
+import { ApprovalFormContent } from "../components/ApprovalFormContent";
+import { approvalFormPayload } from "../lib/approvalForm";
 import { approvalStatusMeta } from "../lib/approvalStatus";
 
 import {
@@ -176,35 +179,6 @@ function buildDepartmentTree(departments: DingTalkDepartment[]): DepartmentTreeN
   return roots;
 }
 
-function parseDingTalkTableValue(value: unknown): DingTalkTableRow[] {
-  if (!value) return [];
-  if (typeof value === "string") {
-    try {
-      return parseDingTalkTableValue(JSON.parse(value));
-    } catch {
-      return [];
-    }
-  }
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((row) => {
-      if (!row || typeof row !== "object") return null;
-      const source = row as Record<string, unknown>;
-      const cells = source.rowValue ?? source.row_value ?? source.value;
-      if (!Array.isArray(cells)) return source;
-      const parsed: DingTalkTableRow = {};
-      cells.forEach((cell) => {
-        if (!cell || typeof cell !== "object") return;
-        const item = cell as Record<string, unknown>;
-        const label = item.label ?? item.name ?? item.title;
-        if (!label) return;
-        parsed[String(label)] = item.value ?? item.ext_value ?? item.extValue ?? "";
-      });
-      return parsed;
-    })
-    .filter((row): row is DingTalkTableRow => Boolean(row));
-}
-
 function isImageAttachment(attachment: Attachment, blob?: Blob) {
   const contentType = blob?.type || attachment.content_type || "";
   if (contentType.startsWith("image/")) return true;
@@ -352,7 +326,7 @@ function isSeedTemplate(template: ApprovalTemplate) {
 function approvalPayload(instance: ApprovalInstance) {
   if (!instance.raw_payload) return null;
   try {
-    return JSON.parse(instance.raw_payload) as Record<string, unknown>;
+    return approvalFormPayload(instance.raw_payload);
   } catch {
     return null;
   }
@@ -748,29 +722,11 @@ export default function DingTalkPage() {
   const selectedInstancePayload = useMemo(() => {
     if (!selectedInstance?.raw_payload) return null;
     try {
-      return JSON.parse(selectedInstance.raw_payload);
+      return approvalFormPayload(selectedInstance.raw_payload);
     } catch {
       return null;
     }
   }, [selectedInstance]);
-  const selectedInstanceFields = useMemo<DingTalkFormField[]>(() => {
-    const fields = selectedInstancePayload?.form_component_values ?? selectedInstancePayload?.formComponentValues;
-    return Array.isArray(fields) ? fields.filter((item) => item && typeof item === "object") : [];
-  }, [selectedInstancePayload]);
-  const selectedInstanceBasicFields = useMemo(() => {
-    return selectedInstanceFields.filter((field) => {
-      const componentType = field.componentType ?? field.component_type;
-      return componentType !== "TableField" && !parseDingTalkTableValue(fieldValue(field)).length;
-    });
-  }, [selectedInstanceFields]);
-  const selectedInstanceTables = useMemo(() => {
-    return selectedInstanceFields
-      .map((field) => ({
-        name: fieldLabel(field),
-        rows: parseDingTalkTableValue(fieldValue(field)),
-      }))
-      .filter((table) => table.rows.length > 0);
-  }, [selectedInstanceFields]);
   const selectedInstanceOperations = useMemo(
     () => payloadArray(selectedInstancePayload, "operation_records", "operationRecords", "tasks", "task_list", "taskList"),
     [selectedInstancePayload],
@@ -1638,13 +1594,15 @@ export default function DingTalkPage() {
     const request = ++instanceDetailRequest.current;
     setInstanceDetailLoading(true);
     try {
-      const [detail, data] = await Promise.all([
+      const [detail, data] = await Promise.allSettled([
         apiClient.dingtalk.readApprovalInstance(instance.id),
         apiClient.attachments.list(`?resource_type=approval_instance&resource_id=${encodeURIComponent(instance.id)}&page_size=50`),
       ]);
       if (request !== instanceDetailRequest.current) return;
-      setSelectedInstance((current) => current?.id === instance.id ? detail : current);
-      setSelectedInstanceAttachments(data.items);
+      if (detail.status === "fulfilled") setSelectedInstance((current) => current?.id === instance.id ? detail.value : current);
+      else throw detail.reason;
+      if (data.status === "fulfilled") setSelectedInstanceAttachments(data.value.items);
+      else message.warning("审批正文已加载，附件读取失败，请重试");
     } catch (error) {
       if (request === instanceDetailRequest.current) setErrorMessage(dingtalkPageErrorMessage(error, "无法读取审批详情"));
     } finally {
@@ -2672,35 +2630,8 @@ export default function DingTalkPage() {
 
             <div className="dingtalk-approval-layout">
               <div className="dingtalk-approval-layout__main">
-                <Card size="small" title="审批详情">
-                  <div className="dingtalk-approval-field-list">
-                    {selectedInstanceBasicFields.map((field, index) => (
-                      <div className="dingtalk-approval-field" key={`${fieldLabel(field)}-${index}`}>
-                        <div className="dingtalk-approval-field__label">{fieldLabel(field)}</div>
-                        <div className="dingtalk-approval-field__value">{renderDingTalkValue(fieldValue(field))}</div>
-                      </div>
-                    ))}
-                  </div>
-                </Card>
-
-                {selectedInstanceTables.map((table) => {
-                  const keys = Array.from(new Set(table.rows.flatMap((row) => Object.keys(row))));
-                  return (
-                    <Card size="small" title={table.name} key={table.name}>
-                      <Table
-                        size="small"
-                        rowKey={(_, index) => `${table.name}-${index}`}
-                        pagination={false}
-                        dataSource={table.rows}
-                        columns={keys.map((key) => ({
-                          title: key,
-                          dataIndex: key,
-                          render: renderDingTalkValue,
-                        }))}
-                      />
-                    </Card>
-                  );
-                })}
+                <ApprovalAmountCheck approval={selectedInstance} />
+                <ApprovalFormContent raw={selectedInstance.raw_payload} renderValue={renderDingTalkValue} />
 
                 <Card size="small" title="报销凭证与附件">
                   {selectedInstanceAttachments.length ? (
