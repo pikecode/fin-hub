@@ -9,6 +9,8 @@ interface Scope { store_id: string; channel: string; start_date: string; end_dat
 interface Proposal {
   bank_transaction_id: string; revenue_record_ids: string[]; channel: string;
   amount: string; revenue_dates: string[]; bank_date: string; reason: string;
+  revenue_total?: string;
+  revenue_details?: { id: string; revenue_date: string; net_amount: string }[];
   counterparty_name: string | null; summary: string | null; channel_reason: string;
 }
 interface Preview {
@@ -68,7 +70,7 @@ export function RevenueAutoMatch({ storeId, channels, onConfirmed }: { storeId: 
     finally { setConfirming(false); }
   }
   return <><Button onClick={() => setOpen(true)}>一键规则匹配</Button>
-    <Modal title="收入一键匹配 · 自动推荐与批量确认" open={open} width={1100} maskClosable={!confirming} closable={!confirming}
+    <Modal title="收入一键匹配 · 自动推荐与批量确认" open={open} width={1400} maskClosable={!confirming} closable={!confirming}
       onCancel={() => !confirming && setOpen(false)} onOk={() => void confirm()} okText={`确认匹配 ${selected.length} 笔流水`}
       confirmLoading={confirming} okButtonProps={{ disabled: confirming || previewing || !snapshot || !selected.length }}>
       <Alert type="info" showIcon message="选择收入渠道和营业日期范围后，自动查找符合规则的未匹配银行流水，并推荐对应营业收入。建议默认全选，核对后一次确认。"
@@ -83,12 +85,22 @@ export function RevenueAutoMatch({ storeId, channels, onConfirmed }: { storeId: 
       </Space>
       {error ? <Alert type="error" showIcon message={error} /> : null}
       {warning ? <Alert type={rows.length ? "info" : "warning"} showIcon message={warning} /> : null}
+      {rows.length ? <div style={{ margin: "12px 0" }} aria-live="polite">
+        已选 {selected.length} 笔流水 · 银行金额合计 {formatMoney((rows.filter(p => selected.includes(p.bank_transaction_id)).reduce((sum, p) => sum + Math.round(Number(p.amount) * 100), 0) / 100).toFixed(2))}
+        {" · "}展开可核对逐日营业实收；跨月结算按实际营业日期展示。
+      </div> : null}
       <Table<Proposal> rowKey="bank_transaction_id" loading={previewing} dataSource={rows} pagination={{ pageSize: 10 }}
+        scroll={{ x: 1100 }}
+        expandable={{ rowExpandable: p => Boolean(p.revenue_details?.length), expandedRowRender: p =>
+          <Table rowKey="id" size="small" pagination={false} dataSource={p.revenue_details} tableLayout="fixed" style={{ maxWidth: 760 }}
+            columns={[{ title: "营业日期", dataIndex: "revenue_date" }, { title: "收入渠道", render: () => p.channel },
+              { title: "当日实收金额", dataIndex: "net_amount", align: "right", render: v => formatMoney(v) }]} /> }}
         locale={{ emptyText: !channel || !start || !end ? "请选择收入渠道和营业日期范围" : "暂无符合规则的唯一匹配建议，可核对渠道、日期范围或转人工处理" }}
         rowSelection={{ selectedRowKeys: selected, onChange: keys => { setSelected(keys.map(String)); key.current = crypto.randomUUID(); }, getCheckboxProps: () => ({ disabled: confirming || previewing }) }}
         columns={[{ title: "营业日期", render: (_, p) => p.revenue_dates.length > 2 ? `${p.revenue_dates[0]}～${p.revenue_dates[p.revenue_dates.length - 1]}（${p.revenue_dates.length}天）` : p.revenue_dates.join("、") }, { title: "到账日期", dataIndex: "bank_date" },
           { title: "银行流水户名 / 摘要", render: (_, p) => `${p.counterparty_name || "无户名"} · ${p.summary || "无摘要"}` },
-          { title: "收入渠道", dataIndex: "channel" }, { title: "匹配金额（双方一致）", dataIndex: "amount", render: v => formatMoney(v) },
+          { title: "收入渠道", dataIndex: "channel" }, { title: "银行流水金额", dataIndex: "amount", align: "right", render: v => formatMoney(v) },
+          { title: "营业实收合计", render: (_, p) => p.revenue_total == null ? "请重新推荐" : formatMoney(p.revenue_total), align: "right" },
           { title: "推荐依据", render: (_, p) => `${p.channel_reason}；${p.reason}` }]} />
     </Modal></>;
 }
