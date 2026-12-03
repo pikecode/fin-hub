@@ -3,7 +3,7 @@ from decimal import Decimal
 from types import SimpleNamespace as Row
 
 import pytest
-from app.modules.matching.revenue_rules import propose
+from app.modules.matching.revenue_rules import propose, channel_evidence
 
 
 def revenue(id="r", day=1, amount="100", channel="抖音团购", store="s"):
@@ -38,3 +38,25 @@ def test_conflicting_banks_are_both_left_for_manual_review():
 def test_conflicting_income_records_are_not_picked_arbitrarily():
     result=propose([revenue("a"),revenue("b")],[bank()],"抖音团购",bank_ids={"b"})
     assert not result["proposals"]
+
+
+def test_channel_identity_requires_descriptive_evidence_or_unambiguous_history():
+    candidate=bank()
+    candidate.counterparty_name='北京钱袋宝支付技术有限公司'
+    candidate.counterparty_account='masked123'
+    candidate.summary='银联入账'
+    assert not channel_evidence([candidate], [])
+    assert channel_evidence([candidate], [(candidate,'扫码收款')])['b'][0]=='scan'
+    assert not channel_evidence([candidate], [(candidate,'扫码收款'),(candidate,'美团团购')])
+    candidate.summary='抖音生活服务商家提现'
+    assert channel_evidence([candidate], [])['b'][0]=='douyin'
+    assert not channel_evidence([candidate], [(candidate,'扫码收款')])
+    candidate.summary='银联入账'
+    other=Row(**{**vars(candidate),'store_id':'another-store','id':'old'})
+    assert not channel_evidence([candidate], [(other,'扫码收款')])
+
+
+def test_ambiguous_two_day_group_also_blocks_overlapping_single_day_candidate():
+    rows=[revenue('a',1,'40','美团团购'),revenue('b',1,'40','美团团购'),revenue('c',2,'60','美团团购')]
+    result=propose(rows,[bank('combined',5,'100'),bank('single',5,'60')],'美团团购',bank_ids={'combined','single'})
+    assert not result['proposals'] and result['ambiguous_bank_ids']==['combined','single']

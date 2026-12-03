@@ -2032,15 +2032,15 @@ class RevenueAutoPreview(BaseModel):
     channel: str
     start_date: date
     end_date: date
-    bank_transaction_ids: list[str] = Field(min_length=1, max_length=1000)
+    bank_transaction_ids: list[str] | None = Field(default=None, min_length=1, max_length=1000)
 
 
 @router.post("/revenue/auto-preview")
 def preview_revenue_rules(payload: RevenueAutoPreview,
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user)):
-    """Read-only preview. Bank IDs are a finance-selected channel scope, not inferred identity."""
-    from app.modules.matching.revenue_rules import propose, RULES
+    """Discover unmatched banks from the store/date scope; never write on preview."""
+    from app.modules.matching.revenue_rules import propose, RULES, channel_evidence, CHANNEL_FAMILIES
     ensure_permission(session, current_user, "reconciliation.view")
     ensure_store_access(session, current_user, payload.store_id)
     if payload.channel not in RULES:
@@ -2050,13 +2050,35 @@ def preview_revenue_rules(payload: RevenueAutoPreview,
         raise HTTPException(409, "收入渠道不存在或已停用")
     if not 0 <= (payload.end_date - payload.start_date).days <= 31:
         raise HTTPException(422, "请选择不超过32个自然日的营业日期范围")
-    if len(set(payload.bank_transaction_ids)) != len(payload.bank_transaction_ids):
+    if payload.bank_transaction_ids is not None and len(set(payload.bank_transaction_ids)) != len(payload.bank_transaction_ids):
         raise HTTPException(422, "银行流水不能重复选择")
-    banks = list(session.scalars(select(BankTransaction).where(
-        BankTransaction.store_id == payload.store_id,
-        BankTransaction.id.in_(payload.bank_transaction_ids))))
-    if len(banks) != len(payload.bank_transaction_ids):
-        raise HTTPException(409, "所选流水不存在或不属于当前门店")
+    if payload.bank_transaction_ids is not None:
+        banks = list(session.scalars(select(BankTransaction).where(
+            BankTransaction.store_id == payload.store_id,
+            BankTransaction.id.in_(payload.bank_transaction_ids))))
+        if len(banks) != len(payload.bank_transaction_ids):
+            raise HTTPException(409, "所选流水不存在或不属于当前门店")
+        evidence = {bank.id: (CHANNEL_FAMILIES[payload.channel], "财务已选择的渠道范围") for bank in banks}
+    else:
+        banks = list(session.scalars(select(BankTransaction).where(
+            BankTransaction.store_id == payload.store_id,
+            BankTransaction.occurred_at >= datetime.combine(payload.start_date, datetime.min.time()),
+            BankTransaction.occurred_at < datetime.combine(payload.end_date + timedelta(days=7), datetime.min.time()),
+            BankTransaction.direction == "income", BankTransaction.amount > 0,
+            BankTransaction.matched_amount == 0, BankTransaction.is_archived.is_(False),
+            BankTransaction.payment_status == "paid", BankTransaction.special_type.is_(None),
+            BankTransaction.direct_posting_type.is_(None),
+            ~BankTransaction.id.in_(select(RevenueBankMatch.bank_transaction_id).where(RevenueBankMatch.status != MatchStatus.REJECTED.value)),
+            ~BankTransaction.id.in_(select(ExpenseBankMatch.bank_transaction_id).where(ExpenseBankMatch.status != MatchStatus.REJECTED.value)),
+        ).order_by(BankTransaction.occurred_at, BankTransaction.id).limit(5001)))
+        if len(banks) > 5000:
+            raise HTTPException(422, "日期范围内流水超过5000笔，请缩小营业日期范围")
+        history = session.execute(select(BankTransaction, RevenueBankMatch.channel).join(
+            RevenueBankMatch, RevenueBankMatch.bank_transaction_id == BankTransaction.id).where(
+            BankTransaction.store_id == payload.store_id,
+            RevenueBankMatch.status == MatchStatus.CONFIRMED.value).limit(20001)).all()
+        # Never learn from a truncated history that could hide another channel.
+        evidence = channel_evidence(banks, history if len(history) <= 20000 else [])
     records = list(session.scalars(select(RevenueRecord).where(
         RevenueRecord.store_id == payload.store_id, RevenueRecord.channel == payload.channel,
         RevenueRecord.revenue_date >= payload.start_date,
@@ -2072,11 +2094,19 @@ def preview_revenue_rules(payload: RevenueAutoPreview,
     for match in matches:
         if not exact.get(match.id) and match.channel == payload.channel:
             occupied.update(r.id for r in records if match.revenue_start_date <= r.revenue_date <= match.revenue_end_date)
+    eligible = {bid for bid, (family, _) in evidence.items() if family == CHANNEL_FAMILIES[payload.channel]}
     result = propose(records, banks, payload.channel,
-        bank_ids=set(payload.bank_transaction_ids), occupied_record_ids=occupied,
+        bank_ids=eligible, occupied_record_ids=occupied,
         occupied_bank_ids={m.bank_transaction_id for m in matches})
+    bank_map = {bank.id: bank for bank in banks}
+    for proposal in result["proposals"]:
+        bank = bank_map[proposal["bank_transaction_id"]]
+        proposal.update(counterparty_name=bank.counterparty_name, summary=bank.summary,
+            channel_reason=evidence[bank.id][1])
     return ApiEnvelope(data={**result, "preview_only": True,
-        "channel_scope": "finance_selected", "record_count": len(records)})
+        "channel_scope": "finance_selected" if payload.bank_transaction_ids is not None else "auto_detected",
+        "record_count": len(records), "scanned_bank_count": len(banks),
+        "channel_bank_count": len(eligible), "unidentified_bank_count": len(banks) - len(evidence)})
 
 
 class RevenueAutoConfirm(RevenueAutoPreview):

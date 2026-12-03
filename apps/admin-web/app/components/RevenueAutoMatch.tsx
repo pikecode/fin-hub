@@ -1,49 +1,93 @@
 "use client";
 import { Alert, Button, DatePicker, Modal, Select, Space, Table, message } from "antd";
 import { useEffect, useRef, useState } from "react";
-import dayjs from "dayjs";
-import type { BankTransaction, RevenueChannel } from "@fin-hub/shared-types";
+import type { RevenueChannel } from "@fin-hub/shared-types";
 import { apiClient } from "../lib/api";
 import { formatMoney } from "@fin-hub/shared-utils";
-interface Proposal { bank_transaction_id: string; revenue_record_ids: string[]; channel: string; amount: string; revenue_dates: string[]; bank_date: string; reason: string }
+
+interface Scope { store_id: string; channel: string; start_date: string; end_date: string }
+interface Proposal {
+  bank_transaction_id: string; revenue_record_ids: string[]; channel: string;
+  amount: string; revenue_dates: string[]; bank_date: string; reason: string;
+  counterparty_name: string | null; summary: string | null; channel_reason: string;
+}
+interface Preview {
+  proposals: Proposal[]; ambiguous_bank_ids: string[]; scanned_bank_count: number;
+  channel_bank_count: number; unidentified_bank_count: number;
+}
 const supported = new Set(["抖音团购", "扫码收款", "美团团购", "美团点评买单", "一键买单（尾款）"]);
-export function RevenueAutoMatch({ storeId, banks, channels, onConfirmed }: { storeId: string; banks: BankTransaction[]; channels: RevenueChannel[]; onConfirmed: () => Promise<void> }) {
-  const [open, setOpen] = useState(false), [busy,setBusy] = useState(false);
-  const [channel,setChannel] = useState<string>(), [dates,setDates] = useState<string[]>([]), [bankIds,setBankIds] = useState<string[]>([]);
-  const [rows,setRows] = useState<Proposal[]>([]), [selected,setSelected] = useState<string[]>([]), [warning,setWarning] = useState("");
-  const [snapshot,setSnapshot] = useState<Record<string, unknown>>();
-  const key = useRef("");
-  useEffect(() => { setOpen(false);setRows([]);setBankIds([]);setSnapshot(undefined); },[storeId]);
-  function invalidate() { setRows([]);setSelected([]);setSnapshot(undefined);setWarning(""); }
-  async function preview() {
-    if (!channel || dates.length!==2 || !bankIds.length) { message.warning("请选择渠道、营业日期和已核对渠道身份的银行流水");return; }
-    const body={store_id:storeId,channel,start_date:dates[0],end_date:dates[1],bank_transaction_ids:bankIds};
-    setBusy(true);invalidate();
-    try {
-      const result=await apiClient.request<{ proposals:Proposal[]; ambiguous_bank_ids:string[] }>("/api/matches/revenue/auto-preview",{method:"POST",body:JSON.stringify(body)});
-      setRows(result.proposals);setSelected(result.proposals.map(p=>p.bank_transaction_id));setSnapshot(body);
-      key.current=`auto-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      setWarning(result.ambiguous_bank_ids.length ? `${result.ambiguous_bank_ids.length}笔存在候选冲突，已留待人工；无规则匹配的流水不在方案中。` : "方案仅包含唯一且金额相等的组合；其他项目请人工处理。");
-    } catch(e) { message.error(e instanceof Error?e.message:"生成失败"); } finally { setBusy(false); }
+
+export function RevenueAutoMatch({ storeId, channels, onConfirmed }: { storeId: string; channels: RevenueChannel[]; onConfirmed: () => Promise<void> }) {
+  const [open, setOpen] = useState(false), [confirming, setConfirming] = useState(false);
+  const [previewing, setPreviewing] = useState(false), [refresh, setRefresh] = useState(0);
+  const [channel, setChannel] = useState<string>(), [dates, setDates] = useState<string[]>([]);
+  const [rows, setRows] = useState<Proposal[]>([]), [selected, setSelected] = useState<string[]>([]);
+  const [warning, setWarning] = useState(""), [error, setError] = useState("");
+  const [snapshot, setSnapshot] = useState<Scope>();
+  const key = useRef(""), request = useRef(0);
+  const [start, end] = dates;
+
+  function invalidate() {
+    request.current++; setRows([]); setSelected([]); setSnapshot(undefined); setWarning(""); setError("");
   }
+  useEffect(() => { setOpen(false); setChannel(undefined); setDates([]); }, [storeId]);
+  useEffect(() => {
+    const id = ++request.current;
+    setRows([]); setSelected([]); setSnapshot(undefined); setWarning(""); setError("");
+    if (!open || !channel || !start || !end) { setPreviewing(false); return; }
+    const scope = { store_id: storeId, channel, start_date: start, end_date: end };
+    const controller = new AbortController();
+    setPreviewing(true);
+    const timer = setTimeout(async () => {
+      try {
+        const result = await apiClient.request<Preview>("/api/matches/revenue/auto-preview", {
+          method: "POST", body: JSON.stringify(scope), signal: controller.signal,
+        });
+        if (id !== request.current) return;
+        setRows(result.proposals); setSelected(result.proposals.map(p => p.bank_transaction_id));
+        setSnapshot(scope); key.current = crypto.randomUUID();
+        setWarning(`已检索 ${result.scanned_bank_count} 笔未匹配收入流水，识别该渠道 ${result.channel_bank_count} 笔，推荐 ${result.proposals.length} 组。${result.ambiguous_bank_ids.length} 笔存在匹配冲突，${result.unidentified_bank_count} 笔无法确认渠道，留待人工核对。`);
+      } catch (e) {
+        if (id === request.current) setError(e instanceof Error ? e.message : "自动推荐失败，请重试");
+      } finally { if (id === request.current) setPreviewing(false); }
+    }, 200);
+    return () => { clearTimeout(timer); controller.abort(); if (request.current === id) request.current++; };
+  }, [open, storeId, channel, start, end, refresh]);
+
   async function confirm() {
-    if (!snapshot || !selected.length) return;
-    setBusy(true);
+    if (!snapshot || !selected.length || previewing || confirming) return;
+    setConfirming(true);
     try {
-      await apiClient.request("/api/matches/revenue/auto-confirm",{method:"POST",body:JSON.stringify({...snapshot,proposals:rows.filter(p=>selected.includes(p.bank_transaction_id)),request_key:key.current})});
-      message.success("本批收入对账已确认");invalidate();setOpen(false);
+      await apiClient.request("/api/matches/revenue/auto-confirm", { method: "POST", body: JSON.stringify({
+        ...snapshot, proposals: rows.filter(p => selected.includes(p.bank_transaction_id)), request_key: key.current,
+      }) });
+      message.success(`已批量确认 ${selected.length} 笔收入流水`); invalidate(); setOpen(false);
       try { await onConfirmed(); } catch { message.warning("对账已成功，列表刷新失败，请手动刷新，勿重复创建"); }
-    } catch(e) { message.error(e instanceof Error?e.message:"确认失败，请重新预览或重试"); } finally {setBusy(false);}
+    } catch (e) { message.error(e instanceof Error ? e.message : "确认失败，请重新推荐或重试"); }
+    finally { setConfirming(false); }
   }
-  return <><Button onClick={()=>setOpen(true)}>一键规则匹配</Button><Modal title="收入规则匹配 · 预览与财务确认" open={open} width={1100} maskClosable={!busy} closable={!busy} onCancel={()=>!busy&&setOpen(false)} onOk={()=>void confirm()} okText="确认勾选方案" confirmLoading={busy} okButtonProps={{disabled:busy||!snapshot||!selected.length}}>
-    <Alert type="info" showIcon message="请先按户名、账号和摘要核对所选流水属于该渠道；系统不会仅凭相同金额判断平台身份。金额须完全一致，日期差小于7天，冲突项目转人工处理。" />
-    <Space wrap style={{marginTop:16,marginBottom:16}}>
-      <Select placeholder="收入渠道" value={channel} disabled={busy} style={{width:190}} options={channels.filter(c=>c.status==="active"&&supported.has(c.name)).map(c=>({value:c.name,label:c.name}))} onChange={v=>{setChannel(v);invalidate();}} />
-      <DatePicker.RangePicker disabled={busy} onChange={v=>{setDates(v?.[0]&&v?.[1]?[v[0].format("YYYY-MM-DD"),v[1].format("YYYY-MM-DD")]:[]);invalidate();}} />
-      <Button disabled={busy} onClick={()=>void preview()}>生成预览</Button>
-    </Space>
-    <Select mode="multiple" showSearch optionFilterProp="label" placeholder="选择经财务核对渠道身份的银行流水（当前工作台已加载范围）" style={{width:"100%",marginBottom:16}} disabled={busy} value={bankIds} onChange={v=>{setBankIds(v);invalidate();}} options={banks.filter(b=>b.direction==="income"&&!b.is_archived&&!b.special_type&&!b.direct_posting_type&&Number(b.matched_amount||0)===0).map(b=>({value:b.id,label:`${dayjs(b.occurred_at).format("YYYY-MM-DD")} · ${b.counterparty_name||"无户名"} · ${formatMoney(b.amount)} · ${b.summary||""}`}))} />
-    {warning?<Alert type="warning" showIcon message={warning}/>:null}
-    <Table<Proposal> rowKey="bank_transaction_id" loading={busy} dataSource={rows} pagination={{pageSize:10}} rowSelection={{selectedRowKeys:selected,onChange:keys=>{setSelected(keys.map(String));key.current=`auto-${Date.now()}-${Math.random().toString(36).slice(2)}`;},getCheckboxProps:()=>({disabled:busy})}} columns={[{title:"营业日期",render:(_,p)=>p.revenue_dates.join("、")},{title:"到账日期",dataIndex:"bank_date"},{title:"户名/摘要",render:(_,p)=>{const bank=banks.find(b=>b.id===p.bank_transaction_id);return `${bank?.counterparty_name||"无户名"} · ${bank?.summary||"无摘要"}`;}},{title:"渠道",dataIndex:"channel"},{title:"金额",dataIndex:"amount",render:v=>formatMoney(v)},{title:"规则说明",dataIndex:"reason"}]} />
-  </Modal></>;
+  return <><Button onClick={() => setOpen(true)}>一键规则匹配</Button>
+    <Modal title="收入一键匹配 · 自动推荐与批量确认" open={open} width={1100} maskClosable={!confirming} closable={!confirming}
+      onCancel={() => !confirming && setOpen(false)} onOk={() => void confirm()} okText={`确认匹配 ${selected.length} 笔流水`}
+      confirmLoading={confirming} okButtonProps={{ disabled: confirming || previewing || !snapshot || !selected.length }}>
+      <Alert type="info" showIcon message="选择收入渠道和营业日期范围后，自动查找符合规则的未匹配银行流水，并推荐对应营业收入。建议默认全选，核对后一次确认。"
+        description="按营业日期向后查找到账流水，金额必须完全一致、日期差小于7天；已匹配、特殊流水、渠道不明和有冲突的项目不自动关联。" />
+      <Space wrap style={{ marginTop: 16, marginBottom: 16 }}>
+        <Select placeholder="收入渠道" value={channel} disabled={confirming} style={{ width: 190 }}
+          options={channels.filter(c => c.status === "active" && supported.has(c.name)).map(c => ({ value: c.name, label: c.name }))}
+          onChange={v => { invalidate(); setChannel(v); setRefresh(n => n + 1); }} />
+        <DatePicker.RangePicker disabled={confirming} placeholder={["营业开始日期", "营业结束日期"]}
+          onChange={v => { invalidate(); setDates(v?.[0] && v?.[1] ? [v[0].format("YYYY-MM-DD"), v[1].format("YYYY-MM-DD")] : []); setRefresh(n => n + 1); }} />
+        <Button disabled={confirming || previewing || !channel || !start || !end} onClick={() => { invalidate(); setRefresh(v => v + 1); }}>重新推荐</Button>
+      </Space>
+      {error ? <Alert type="error" showIcon message={error} /> : null}
+      {warning ? <Alert type={rows.length ? "info" : "warning"} showIcon message={warning} /> : null}
+      <Table<Proposal> rowKey="bank_transaction_id" loading={previewing} dataSource={rows} pagination={{ pageSize: 10 }}
+        locale={{ emptyText: !channel || !start || !end ? "请选择收入渠道和营业日期范围" : "暂无符合规则的唯一匹配建议，可核对渠道、日期范围或转人工处理" }}
+        rowSelection={{ selectedRowKeys: selected, onChange: keys => { setSelected(keys.map(String)); key.current = crypto.randomUUID(); }, getCheckboxProps: () => ({ disabled: confirming || previewing }) }}
+        columns={[{ title: "营业日期", render: (_, p) => p.revenue_dates.join("、") }, { title: "到账日期", dataIndex: "bank_date" },
+          { title: "银行流水户名 / 摘要", render: (_, p) => `${p.counterparty_name || "无户名"} · ${p.summary || "无摘要"}` },
+          { title: "收入渠道", dataIndex: "channel" }, { title: "匹配金额（双方一致）", dataIndex: "amount", render: v => formatMoney(v) },
+          { title: "推荐依据", render: (_, p) => `${p.channel_reason}；${p.reason}` }]} />
+    </Modal></>;
 }
