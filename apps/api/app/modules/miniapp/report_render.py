@@ -294,6 +294,20 @@ def sections(snapshot):
         ],
         "已计入分类和总支出，冲销为负数，不重复累计。",
     )
+    followup = extra.get("previous_accrual_followup")
+    if followup:
+        statuses = {"unlinked": "未关联审批", "difference": "金额不一致", "matched": "已关联且金额一致", "needs_review": "待复核"}
+        add("上月计提关联核验 · " + followup["period"],
+            ["计提内容 / 分类", "原计提", "补提 / 冲销", "当前有效计提", "关联审批金额", "差额", "核验状态及审批明细"],
+            [[item["description"] + "\n" + item["category_l1"] + " / " + item["category_l2"],
+              cash(item["original_amount"]), cash(item["supplement_amount"]) + " / " + cash(item["reversal_amount"]),
+              cash(item["effective_amount"]), cash(item["actual_amount"]) if item["actual_amount"] is not None else "待复核",
+              cash(item["difference"]) if item["difference"] is not None else "待复核",
+              "\n".join([statuses.get(item["status"], "待复核"), *item["reasons"],
+                *[(a["approval_no"] or a["approval_id"]) + "\n" + "\n".join(
+                    d["description"] + " " + cash(d["amount"]) for d in a["details"]) for a in item["approvals"]]])]
+             for item in followup["items"]],
+            "上月原计提在生成文件时的当前关联情况，与封账无关；有效计提包含同组各月补提、冲销，仅供核验，不重复计入本月支出。")
     appendix = snapshot["appendix"]
     special_rows = []
     for r in appendix["rows"]:

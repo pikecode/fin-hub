@@ -24,6 +24,7 @@ Options:
   --skip-pull        Do not pull images from registry. Use with --load or local images.
   --apps-only        Update only api and admin-web, without restarting dependencies.
   --admin-only       Update only admin-web, without restarting API or dependencies.
+  --api-only         Update only api, without restarting admin-web or dependencies.
 
 Environment:
   API_IMAGE, ADMIN_WEB_IMAGE and IMAGE_TAG can be set in .env.production or --image-env.
@@ -40,6 +41,10 @@ while [ $# -gt 0 ]; do
       IMAGE_TAR="${2:?missing image tar file}"
       SKIP_PULL=true
       shift 2
+      ;;
+    --api-only)
+      SERVICES=(api)
+      shift
       ;;
     --admin-only)
       SERVICES=(admin-web)

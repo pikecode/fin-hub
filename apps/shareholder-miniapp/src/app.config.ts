@@ -9,6 +9,7 @@ export default defineAppConfig({
     "pages/expenses/index",
     "pages/receipts/index",
     "pages/report-export/index",
+    "pages/approval-detail/index",
   ],
   tabBar: {
     color: "#87928d",

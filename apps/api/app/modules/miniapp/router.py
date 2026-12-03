@@ -166,6 +166,42 @@ def report(
 
 
 
+@router.get("/accrual-followup")
+def mobile_accrual_followup(
+    store_id: str, period: str = Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    session: Session = Depends(get_session), user: User = Depends(mobile_user),
+):
+    from app.modules.reports.financial import read_accrual_followup
+    readable_period(session, user, store_id, period)
+    return read_accrual_followup(store_id, period, session, user)
+
+
+@router.get("/approvals/{approval_id}")
+def mobile_approval_detail(
+    approval_id: str, session: Session = Depends(get_session), user: User = Depends(mobile_user),
+):
+    from app.models import ApprovalInstance, ExpenseItem
+    from app.modules.dingtalk.router import read_approval_instance
+    from app.modules.approvals.status import canonical_expense_items
+    from app.modules.store_ledgers.router import approval_expense_join_condition
+    instance = session.get(ApprovalInstance, approval_id)
+    if not instance or not instance.store_id:
+        raise HTTPException(404, "审批单不存在")
+    scope(session, user, instance.store_id)
+    approval = read_approval_instance(approval_id, session, user).data
+    items = canonical_expense_items(list(session.scalars(select(ExpenseItem)
+        .join(ApprovalInstance, approval_expense_join_condition())
+        .where(ApprovalInstance.id == approval_id, ExpenseItem.store_id == instance.store_id))))
+    return ApiEnvelope(data={"approval": {
+        "id": approval.id, "approval_no": approval.approval_no, "title": approval.title,
+        "approval_status": approval.approval_status, "applicant_name": approval.applicant_name,
+        "total_expense_amount": approval.total_expense_amount, "mapped_total_amount": approval.mapped_total_amount,
+        "submit_at": approval.submit_at, "approved_at": approval.approved_at,
+    }, "expense_items": [{"id": item.id, "description": item.description,
+        "category_l1": item.category_l1, "category_l2": item.category_l2,
+        "amount": item.amount, "date": item.expense_date.isoformat()} for item in items]})
+
+
 @router.get("/revenue")
 def revenue(
     store_id: str,
