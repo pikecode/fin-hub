@@ -313,6 +313,7 @@ def remove_entry(
 
 
 class LinkCreate(BaseModel):
+    entry_id: str | None = None
     expense_item_ids: list[str] | None = Field(default=None, min_length=1, max_length=100)
     original_id: str
     approval_id: str
@@ -328,6 +329,7 @@ def link_read(link):
         for key in (
             "id",
             "original_id",
+            "entry_id",
             "approval_id",
             "amount",
             "whole_approval",
@@ -375,6 +377,8 @@ def apply_link(payload: LinkCreate, session, user):
     if existing:
         selected_ids = sorted(payload.expense_item_ids or [])
         old_ids = sorted(row["id"] for row in json.loads(existing.detail_selection_json or "[]"))
+        if (existing.entry_id or existing.original_id) != (payload.entry_id or original.id):
+            raise HTTPException(409, "重复请求的关联记录不一致")
         if selected_ids != old_ids or existing.whole_approval != (payload.amount is None and not selected_ids) or (
             existing.original_id,
             existing.approval_id,
@@ -398,6 +402,11 @@ def apply_link(payload: LinkCreate, session, user):
         or approval.expense_scope != "operating"
     ):
         raise HTTPException(409, "只能关联同门店的原计提和日常审批单")
+    target = session.get(AccrualEntry, payload.entry_id or original.id)
+    if not target or target.store_id != original.store_id or (target.original_id or target.id) != original.id:
+        raise HTTPException(409, "关联记录必须是该原计提或其补提、冲销")
+    if target.id != original.id and payload.amount is not None:
+        raise HTTPException(422, "补提、冲销请关联整单或具体明细，不支持历史金额覆盖")
     if not payload.remark.strip():
         raise HTTPException(422, "关联原因不能为空")
     ensure_approval_open(session, approval)
@@ -424,15 +433,22 @@ def apply_link(payload: LinkCreate, session, user):
     whole = payload.amount is None and not payload.expense_item_ids
     detailed = bool(payload.expense_item_ids)
     approval_links = active_links(session, approval_id=approval.id)
-    if approval_links and (whole or any(link.whole_approval for link in approval_links)):
+    # Different rows in the same root group may reference the same actual expense.
+    # It is still owned by one root and reporting deduplicates it once.
+    conflicting_links = [link for link in approval_links
+        if link.original_id != original.id or (link.entry_id or link.original_id) == target.id
+        or (not link.whole_approval and not link.detail_selection_json)]
+    if not whole and not detailed:
+        conflicting_links = approval_links
+    if conflicting_links and (whole or any(link.whole_approval for link in conflicting_links)):
         raise HTTPException(409, "该审批已有有效计提关联，请先解除原关联")
     if detailed:
-        for previous in approval_links:
+        for previous in conflicting_links:
             if not previous.detail_selection_json:
                 raise HTTPException(409, "该审批已有整单或历史金额覆盖，请先解除")
             if {r["id"] for r in json.loads(previous.detail_selection_json)} & set(payload.expense_item_ids):
                 raise HTTPException(409, "所选明细已关联其他计提，不可重复关联")
-    elif any(link.detail_selection_json for link in approval_links):
+    elif any(link.detail_selection_json for link in conflicting_links):
         raise HTTPException(409, "该审批已有明细关联，请先解除")
     amount = sum((i.amount for i in items), Decimal(0)) if whole or detailed else payload.amount
     if not amount or amount <= 0:
@@ -453,6 +469,7 @@ def apply_link(payload: LinkCreate, session, user):
             raise HTTPException(409, "覆盖金额超过审批单金额")
     link = AccrualApprovalLink(
         original_id=original.id,
+        entry_id=target.id,
         approval_id=approval.id,
         amount=amount.quantize(Decimal("0.01")),
         whole_approval=whole,
@@ -475,6 +492,7 @@ def apply_link(payload: LinkCreate, session, user):
         summary="关联已计提审批费用",
         metadata={
             "original_id": original.id,
+            "entry_id": target.id,
             "approval_id": approval.id,
             "amount": str(link.amount),
             "whole_approval": link.whole_approval,
@@ -493,6 +511,7 @@ def create_link(payload: LinkCreate, session: SessionDependency, user: UserDepen
 
 
 class WholeLinksCreate(BaseModel):
+    entry_id: str | None = None
     original_id: str
     approval_ids: list[str] = Field(min_length=1, max_length=100)
     remark: str = Field(min_length=1, max_length=2000)
@@ -512,6 +531,7 @@ def create_whole_links(payload: WholeLinksCreate, session: SessionDependency, us
             result = apply_link(
                 LinkCreate(
                     original_id=payload.original_id,
+                    entry_id=payload.entry_id,
                     approval_id=approval_id,
                     remark=payload.remark,
                     confirm_category_difference=payload.confirm_category_difference,
@@ -564,7 +584,7 @@ def revoke_link(
 
 
 @router.get("/approval-details/{approval_id}")
-def selectable_details(approval_id: str, session: SessionDependency, user: UserDependency):
+def selectable_details(approval_id: str, session: SessionDependency, user: UserDependency, entry_id: str | None = None):
     from app.modules.accrual_accounting import active_links
     from app.modules.matching.accounting import approval_items
     approval = session.get(ApprovalInstance, approval_id)
@@ -573,6 +593,14 @@ def selectable_details(approval_id: str, session: SessionDependency, user: UserD
     authorize(session, user, approval.store_id, "reconciliation.view")
     import json
     links = active_links(session, approval_id=approval.id)
+    if entry_id:
+        target = session.get(AccrualEntry, entry_id)
+        if not target or target.store_id != approval.store_id:
+            raise HTTPException(409, "关联记录不属于当前门店")
+        root_id = target.original_id or target.id
+        links = [link for link in links if link.original_id != root_id
+            or (link.entry_id or link.original_id) == target.id
+            or (not link.whole_approval and not link.detail_selection_json)]
     occupied = {row["id"] for link in links for row in json.loads(link.detail_selection_json or "[]")}
     all_blocked = any(not link.detail_selection_json for link in links)
     return ApiEnvelope(data=[{"id": i.id, "disabled": all_blocked or i.id in occupied, "description": i.description, "amount": str(i.amount),
