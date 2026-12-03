@@ -21,6 +21,13 @@
 
 ## 2026-12-03
 
+### 收入一键匹配入口修复生产发布
+
+- 时间：2026-12-03 14:38（Asia/Shanghai，开始约），耗时及结果待补。用户授权部署717ca95的门店入口显示修复；本批只更新PC，不发布API/小程序，无迁移。
+- 操作：标准build-prod-images.sh及仓库Dockerfile本地构建，运行镜像检查后只导出PC镜像。deploy-prod-images.sh新增--admin-only以明确只切换admin-web并reload Nginx，保留API/依赖容器。当前构建/发布中，不宣称验收。
+- 分支work/20261203-revenue-entry-deploy-01，前备份backup/20261203-revenue-entry-deploy-01-before（717ca95）；旧PC/API均deploy-20261203-child-links，保留旧镜像/权限600的配置备份。回退仅恢复ADMIN_WEB_IMAGE及PC镜像，不覆盖其他配置/数据库。完成提交建after备份，未推送。
+
+
 ### 收入一键匹配门店入口缺失修复
 
 - 时间：2026-12-03 13:57（Asia/Shanghai，约），耗时约2分钟（估算）。用户反馈收入对账看不到一键匹配；确认按钮错误地放在!initialStoreId条件下的摘要卡片，门店入口带store_id时整块隐藏。线上镜像已包含功能，并非未发布。
