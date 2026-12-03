@@ -90,6 +90,10 @@ def delete_entry(entry_id, payload, session, user):
             .limit(1)
         ):
             raise HTTPException(409, "原计提存在审批覆盖历史，需保留原记录，请使用冲销更正")
+    if entry.entry_type != "accrual" and session.scalar(
+        select(AccrualApprovalLink.id).where(AccrualApprovalLink.entry_id == entry.id).limit(1)
+    ):
+        raise HTTPException(409, "该补提或冲销存在审批关联历史，请保留原记录并通过调整更正")
     links = active_links(session, original_id=root_id)
     for link in links:
         ensure_approval_open(session, session.get(ApprovalInstance, link.approval_id))

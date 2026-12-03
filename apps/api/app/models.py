@@ -1013,6 +1013,7 @@ class AccrualApprovalLink(Base):
     )
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     original_id: Mapped[str] = mapped_column(ForeignKey("accrual_entries.id"), index=True)
+    entry_id: Mapped[str | None] = mapped_column(ForeignKey("accrual_entries.id"), index=True)
     approval_id: Mapped[str] = mapped_column(ForeignKey("approval_instances.id"), index=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     whole_approval: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
