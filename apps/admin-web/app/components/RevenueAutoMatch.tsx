@@ -13,7 +13,7 @@ interface Proposal {
 }
 interface Preview {
   proposals: Proposal[]; ambiguous_bank_ids: string[]; scanned_bank_count: number;
-  channel_bank_count: number; unidentified_bank_count: number;
+  channel_bank_count: number; unidentified_bank_count: number; record_count: number; available_record_count: number;
 }
 const supported = new Set(["抖音团购", "扫码收款", "美团团购", "美团点评买单", "一键买单（尾款）"]);
 
@@ -46,7 +46,8 @@ export function RevenueAutoMatch({ storeId, channels, onConfirmed }: { storeId: 
         if (id !== request.current) return;
         setRows(result.proposals); setSelected(result.proposals.map(p => p.bank_transaction_id));
         setSnapshot(scope); key.current = crypto.randomUUID();
-        setWarning(`已检索 ${result.scanned_bank_count} 笔未匹配收入流水，识别该渠道 ${result.channel_bank_count} 笔，推荐 ${result.proposals.length} 组。${result.ambiguous_bank_ids.length} 笔存在匹配冲突，${result.unidentified_bank_count} 笔无法确认渠道，留待人工核对。`);
+        setWarning(result.record_count === 0 ? "当前门店在所选营业日期没有该渠道的营业收入记录，无法推荐；请选择实际有收入记录的渠道或日期。" :
+          `该渠道营业收入 ${result.record_count} 条，可核对正数收入 ${result.available_record_count} 条。已检索 ${result.scanned_bank_count} 笔未匹配收入流水，渠道候选 ${result.channel_bank_count} 笔，推荐 ${result.proposals.length} 组。${result.ambiguous_bank_ids.length} 笔存在匹配冲突，${result.unidentified_bank_count} 笔无法确认渠道，留待人工核对。`);
       } catch (e) {
         if (id === request.current) setError(e instanceof Error ? e.message : "自动推荐失败，请重试");
       } finally { if (id === request.current) setPreviewing(false); }
@@ -71,7 +72,7 @@ export function RevenueAutoMatch({ storeId, channels, onConfirmed }: { storeId: 
       onCancel={() => !confirming && setOpen(false)} onOk={() => void confirm()} okText={`确认匹配 ${selected.length} 笔流水`}
       confirmLoading={confirming} okButtonProps={{ disabled: confirming || previewing || !snapshot || !selected.length }}>
       <Alert type="info" showIcon message="选择收入渠道和营业日期范围后，自动查找符合规则的未匹配银行流水，并推荐对应营业收入。建议默认全选，核对后一次确认。"
-        description="按营业日期向后查找到账流水，金额必须完全一致、日期差小于7天；已匹配、特殊流水、渠道不明和有冲突的项目不自动关联。" />
+        description="美团及尾款支持连续最多15天收入合并；到账间隔按最后营业日计算且小于7天，金额须完全一致。共用账户跨渠道核对，有冲突不推荐。" />
       <Space wrap style={{ marginTop: 16, marginBottom: 16 }}>
         <Select placeholder="收入渠道" value={channel} disabled={confirming} style={{ width: 190 }}
           options={channels.filter(c => c.status === "active" && supported.has(c.name)).map(c => ({ value: c.name, label: c.name }))}
@@ -85,7 +86,7 @@ export function RevenueAutoMatch({ storeId, channels, onConfirmed }: { storeId: 
       <Table<Proposal> rowKey="bank_transaction_id" loading={previewing} dataSource={rows} pagination={{ pageSize: 10 }}
         locale={{ emptyText: !channel || !start || !end ? "请选择收入渠道和营业日期范围" : "暂无符合规则的唯一匹配建议，可核对渠道、日期范围或转人工处理" }}
         rowSelection={{ selectedRowKeys: selected, onChange: keys => { setSelected(keys.map(String)); key.current = crypto.randomUUID(); }, getCheckboxProps: () => ({ disabled: confirming || previewing }) }}
-        columns={[{ title: "营业日期", render: (_, p) => p.revenue_dates.join("、") }, { title: "到账日期", dataIndex: "bank_date" },
+        columns={[{ title: "营业日期", render: (_, p) => p.revenue_dates.length > 2 ? `${p.revenue_dates[0]}～${p.revenue_dates[p.revenue_dates.length - 1]}（${p.revenue_dates.length}天）` : p.revenue_dates.join("、") }, { title: "到账日期", dataIndex: "bank_date" },
           { title: "银行流水户名 / 摘要", render: (_, p) => `${p.counterparty_name || "无户名"} · ${p.summary || "无摘要"}` },
           { title: "收入渠道", dataIndex: "channel" }, { title: "匹配金额（双方一致）", dataIndex: "amount", render: v => formatMoney(v) },
           { title: "推荐依据", render: (_, p) => `${p.channel_reason}；${p.reason}` }]} />

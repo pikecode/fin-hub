@@ -2040,7 +2040,7 @@ def preview_revenue_rules(payload: RevenueAutoPreview,
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user)):
     """Discover unmatched banks from the store/date scope; never write on preview."""
-    from app.modules.matching.revenue_rules import propose, RULES, channel_evidence, CHANNEL_FAMILIES
+    from app.modules.matching.revenue_rules import recommend, RULES, channel_candidates, CHANNEL_FAMILIES
     ensure_permission(session, current_user, "reconciliation.view")
     ensure_store_access(session, current_user, payload.store_id)
     if payload.channel not in RULES:
@@ -2052,13 +2052,14 @@ def preview_revenue_rules(payload: RevenueAutoPreview,
         raise HTTPException(422, "请选择不超过32个自然日的营业日期范围")
     if payload.bank_transaction_ids is not None and len(set(payload.bank_transaction_ids)) != len(payload.bank_transaction_ids):
         raise HTTPException(422, "银行流水不能重复选择")
+    offsets_by_channel = {name: set(rule[0]) for name, rule in RULES.items()}
     if payload.bank_transaction_ids is not None:
         banks = list(session.scalars(select(BankTransaction).where(
             BankTransaction.store_id == payload.store_id,
             BankTransaction.id.in_(payload.bank_transaction_ids))))
         if len(banks) != len(payload.bank_transaction_ids):
             raise HTTPException(409, "所选流水不存在或不属于当前门店")
-        evidence = {bank.id: (CHANNEL_FAMILIES[payload.channel], "财务已选择的渠道范围") for bank in banks}
+        evidence = {bank.id: ({CHANNEL_FAMILIES[payload.channel]}, "财务已选择的渠道范围") for bank in banks}
     else:
         banks = list(session.scalars(select(BankTransaction).where(
             BankTransaction.store_id == payload.store_id,
@@ -2073,14 +2074,20 @@ def preview_revenue_rules(payload: RevenueAutoPreview,
         ).order_by(BankTransaction.occurred_at, BankTransaction.id).limit(5001)))
         if len(banks) > 5000:
             raise HTTPException(422, "日期范围内流水超过5000笔，请缩小营业日期范围")
-        history = session.execute(select(BankTransaction, RevenueBankMatch.channel).join(
+        history_rows = session.execute(select(BankTransaction, RevenueBankMatch.channel, RevenueBankMatch.revenue_end_date).join(
             RevenueBankMatch, RevenueBankMatch.bank_transaction_id == BankTransaction.id).where(
             BankTransaction.store_id == payload.store_id,
             RevenueBankMatch.status == MatchStatus.CONFIRMED.value).limit(20001)).all()
         # Never learn from a truncated history that could hide another channel.
-        evidence = channel_evidence(banks, history if len(history) <= 20000 else [])
+        history_rows = history_rows if len(history_rows) <= 20000 else []
+        evidence = channel_candidates(banks, [(bank, channel) for bank, channel, _ in history_rows])
+        for bank, channel, end in history_rows:
+            lag = (bank.occurred_at.date() - end).days
+            if CHANNEL_FAMILIES.get(channel) == 'meituan_tail' and 0 < lag < 7:
+                offsets_by_channel[channel].add(lag)
     records = list(session.scalars(select(RevenueRecord).where(
-        RevenueRecord.store_id == payload.store_id, RevenueRecord.channel == payload.channel,
+        RevenueRecord.store_id == payload.store_id,
+        RevenueRecord.channel.in_([payload.channel] if payload.bank_transaction_ids is not None else list(RULES)),
         RevenueRecord.revenue_date >= payload.start_date,
         RevenueRecord.revenue_date <= payload.end_date).limit(1001)))
     if len(records) > 1000:
@@ -2092,12 +2099,11 @@ def preview_revenue_rules(payload: RevenueAutoPreview,
     exact = revenue_match_record_ids_map(session, [m.id for m in matches])
     occupied = {rid for ids in exact.values() for rid in ids}
     for match in matches:
-        if not exact.get(match.id) and match.channel == payload.channel:
-            occupied.update(r.id for r in records if match.revenue_start_date <= r.revenue_date <= match.revenue_end_date)
-    eligible = {bid for bid, (family, _) in evidence.items() if family == CHANNEL_FAMILIES[payload.channel]}
-    result = propose(records, banks, payload.channel,
-        bank_ids=eligible, occupied_record_ids=occupied,
-        occupied_bank_ids={m.bank_transaction_id for m in matches})
+        if not exact.get(match.id):
+            occupied.update(r.id for r in records if r.channel == match.channel and match.revenue_start_date <= r.revenue_date <= match.revenue_end_date)
+    eligible = {bid for bid, (families, _) in evidence.items() if CHANNEL_FAMILIES[payload.channel] in families}
+    result = recommend(records, banks, payload.channel, evidence, occupied_record_ids=occupied,
+        occupied_bank_ids={m.bank_transaction_id for m in matches}, offsets_by_channel=offsets_by_channel)
     bank_map = {bank.id: bank for bank in banks}
     for proposal in result["proposals"]:
         bank = bank_map[proposal["bank_transaction_id"]]
@@ -2105,7 +2111,9 @@ def preview_revenue_rules(payload: RevenueAutoPreview,
             channel_reason=evidence[bank.id][1])
     return ApiEnvelope(data={**result, "preview_only": True,
         "channel_scope": "finance_selected" if payload.bank_transaction_ids is not None else "auto_detected",
-        "record_count": len(records), "scanned_bank_count": len(banks),
+        "record_count": sum(r.channel == payload.channel for r in records),
+        "available_record_count": sum(r.channel == payload.channel and r.id not in occupied and not r.is_bank_direct and r.net_amount > 0 for r in records),
+        "scanned_bank_count": len(banks),
         "channel_bank_count": len(eligible), "unidentified_bank_count": len(banks) - len(evidence)})
 
 
