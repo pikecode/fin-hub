@@ -169,9 +169,10 @@ export function createApiClient(options: ApiClientOptions) {
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const method = (init?.method || "GET").toUpperCase();
     const isGet = method === "GET";
+    const useGetCache = isGet && init?.cache !== "no-store" && init?.cache !== "reload";
     const cacheKey = `${method}:${path}`;
     const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
-    if (isGet) {
+    if (useGetCache) {
       const now = Date.now();
       const cached = getCache.get(cacheKey);
       if (cached && cached.expiresAt > now) {
@@ -192,7 +193,7 @@ export function createApiClient(options: ApiClientOptions) {
       }
       return (payload as ApiEnvelope<T>).data ?? payload;
     });
-    if (isGet) {
+    if (useGetCache) {
       getCache.set(cacheKey, {
         expiresAt: Date.now() + GET_CACHE_TTL,
         promise,
@@ -202,6 +203,7 @@ export function createApiClient(options: ApiClientOptions) {
       });
       return promise;
     }
+    if (isGet) return promise;
     try {
       const result = await promise;
       clearGetCache();

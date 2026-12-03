@@ -7,8 +7,9 @@ import { DatePicker, Alert, Button, Card, Empty, Image, Input, InputNumber, Moda
 import { DownloadOutlined, EyeOutlined, FilePdfOutlined, InfoCircleOutlined, PaperClipOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, ExpenseItem, MajorExpenseVoucher, StoreLedgerWorkspace, FinancialReportSupplement, FinancialReportAppendix } from "@fin-hub/shared-types";
+import type { AccrualFollowup, Attachment, ExpenseItem, MajorExpenseVoucher, StoreLedgerWorkspace, FinancialReportSupplement, FinancialReportAppendix } from "@fin-hub/shared-types";
 import { formatMoney, formatPeriod } from "@fin-hub/shared-utils";
+import { AccrualFollowupPanel } from "./AccrualFollowupPanel";
 import { RecordImages } from "./RecordImages";
 import { financialReportHtml, reportGroups, reportPercent, reportCategorySections, reportSpecialLabels } from "./financialReportPresentation";
 import { FINANCIAL_REPORT_PDF_WIDTH_PX, paginateFinancialReport } from "./financialReportPagination";
@@ -76,6 +77,10 @@ export function StoreFinancialReportView({ storeId, period }: StoreFinancialRepo
   const [specialLoading, setSpecialLoading] = useState(false);
   const [specialError, setSpecialError] = useState<string | null>(null);
   const [reportReceipt, setReportReceipt] = useState<{ type: string; id: string } | null>(null);
+  const [followup, setFollowup] = useState<AccrualFollowup>();
+  const [followupLoading, setFollowupLoading] = useState(false);
+  const [followupError, setFollowupError] = useState<string | null>(null);
+  const followupRequest = useRef(0);
   const [supplement, setSupplement] = useState<FinancialReportSupplement | null>(null);
   const [balanceOpen, setBalanceOpen] = useState(false);
   const [balanceValue, setBalanceValue] = useState<string | null>(null);
@@ -115,15 +120,32 @@ export function StoreFinancialReportView({ storeId, period }: StoreFinancialRepo
     setData(null);
     setErrorMessage(null);
     setSupplement(null);
+    setFollowup(undefined); setFollowupError(null); setFollowupLoading(false); ++followupRequest.current;
     setTargetOpen(false); setBalanceOpen(false);
     Promise.all([
       apiClient.storeLedgers.report(storeId, `?period=${encodeURIComponent(period)}`),
-      apiClient.reports.financialSupplement(storeId, period),
-    ]).then(([workspace, extra]) => { if (!ignore) { setData(workspace); setSupplement(extra); } })
+      apiClient.request<FinancialReportSupplement>(`/api/reports/financial-supplement?${new URLSearchParams({ store_id: storeId, period })}`, { cache: "no-store" }),
+    ]).then(([workspace, extra]) => { if (!ignore) { setData(workspace); setSupplement(extra); setFollowup(current => current ?? extra.previous_accrual_followup); } })
       .catch((error) => { if (!ignore) setErrorMessage(error instanceof Error ? error.message : "报表加载失败"); })
       .finally(() => { if (!ignore) setIsLoading(false); });
     return () => { ignore = true; };
   }, [period, storeId]);
+
+  async function refreshFollowup() {
+    const id = ++followupRequest.current;
+    setFollowupLoading(true); setFollowupError(null);
+    try {
+      const result = await apiClient.request<AccrualFollowup>(`/api/reports/accrual-followup?${new URLSearchParams({ store_id: storeId, period })}`, { cache: "no-store" });
+      if (id === followupRequest.current) setFollowup(result);
+    } catch (error) {
+      if (id === followupRequest.current) setFollowupError(error instanceof Error ? error.message : "关联核验加载失败");
+    } finally { if (id === followupRequest.current) setFollowupLoading(false); }
+  }
+  useEffect(() => {
+    const refresh = () => void refreshFollowup();
+    window.addEventListener("focus", refresh);
+    return () => { ++followupRequest.current; window.removeEventListener("focus", refresh); };
+  }, [storeId, period]);
 
   useEffect(() => {
     let ignore = false;
@@ -342,6 +364,14 @@ export function StoreFinancialReportView({ storeId, period }: StoreFinancialRepo
 
   async function reportHtml(appendix: FinancialReportAppendix) {
     if (!data || !supplement) return null;
+    let currentFollowup: AccrualFollowup;
+    try {
+      currentFollowup = await apiClient.request<AccrualFollowup>(`/api/reports/accrual-followup?${new URLSearchParams({ store_id: storeId, period })}`, { cache: "no-store" });
+      setFollowupError(null);
+    } catch (error) {
+      setFollowupError(`导出前核验失败：${error instanceof Error ? error.message : "请重试"}`);
+      throw error;
+    }
     const receipts: { title: string; urls: string[] }[] = [];
     const sources = [...(supplement.accrual_details || []).map(item => ({ type: "expense_item", id: item.id, title: `${item.description} · ${formatMoney(item.amount)}` })), ...(supplement.loan_receivables || []).flatMap(loan => (loan.events || []).filter(event => event.active !== false).map(event => ({ type: "loan_event", id: event.id, title: `${loan.borrower} · ${event.date} · ${event.kind === "lend" ? "借出" : "还款"} ${formatMoney(event.amount)}` })))];
     for (const source of sources) {
@@ -354,7 +384,7 @@ export function StoreFinancialReportView({ storeId, period }: StoreFinancialRepo
       }
       if (urls.length) receipts.push({ title: source.title, urls });
     }
-    return financialReportHtml(data, supplement, appendix, categoryRows, majorExpenseVouchers, window.location.origin, receipts);
+    return financialReportHtml(data, { ...supplement, previous_accrual_followup: currentFollowup }, appendix, categoryRows, majorExpenseVouchers, window.location.origin, receipts);
   }
 
   function downloadBlob(blob: Blob, filename: string) {
@@ -611,6 +641,7 @@ export function StoreFinancialReportView({ storeId, period }: StoreFinancialRepo
             { title: "图片凭证", render: (_, item) => <Button onClick={() => setReportReceipt({ type: "expense_item", id: item.id })}>查看</Button> },
           ]} />
         </Card>
+        <AccrualFollowupPanel key={`${storeId}:${period}`} data={followup} loading={followupLoading} error={followupError} onRefresh={() => void refreshFollowup()} />
         <Card title="特殊流水" style={{ marginTop: 16, marginBottom: 16 }}>
           <Typography.Paragraph type="secondary">展示特殊属性及直接入账流水，是否计入利润沿用各流水入账规则，此处不重复累计。</Typography.Paragraph>
           {specialError ? <Alert type="error" showIcon message={specialError} /> : <Table rowKey={row => row.transaction.id} loading={specialLoading} dataSource={specialRows} size="small" pagination={{ pageSize: 10 }} scroll={{ x: 1200 }} columns={[
