@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_session
+from app.modules.report_reads import scoped_report_read
 from app.models import (
     DividendOpeningBalance,
     DividendEntry,
@@ -157,6 +158,7 @@ def history_rows(session: Session, store: Store, selected_period: str, create_mi
 
 
 @router.get("/workspace", response_model=ApiEnvelope[DividendWorkspaceRead])
+@scoped_report_read
 def read_workspace(store_id: str, period: str, session: Session = Depends(get_session), current_user: User = Depends(get_current_user)) -> ApiEnvelope[DividendWorkspaceRead]:
     store = ensure_store(session, store_id, current_user)
     shareholders = list(session.scalars(select(DividendShareholder).where(DividendShareholder.store_id == store_id).order_by(DividendShareholder.status.asc(), DividendShareholder.created_at.asc())))

@@ -279,7 +279,7 @@ def display_fields_for_instance(
     mappings_by_template: dict[str, list[TemplateFieldMapping]],
     approval_instance: ApprovalInstance | None,
 ) -> dict[str, object | None]:
-    if approval_instance is None:
+    if approval_instance is None or not mappings_by_template.get(approval_instance.template_id):
         return {}
     payload = parse_raw_payload(approval_instance.raw_payload)
     fields: dict[str, object | None] = {}
@@ -392,6 +392,7 @@ def ensure_approval_expense_category_selected(session: Session, expense_item: Ex
 def approval_instance_response(
     approval: ApprovalInstance | None,
     stats: dict | None = None,
+    *, compact: bool = False,
 ) -> ApprovalInstanceRead | None:
     if approval is None:
         return None
@@ -412,7 +413,7 @@ def approval_instance_response(
         last_parsed_at=approval.last_parsed_at,
         submit_at=approval.submit_at,
         approved_at=approval.approved_at,
-        raw_payload=approval.raw_payload,
+        raw_payload=None if compact else approval.raw_payload,
         synced_job_id=approval.synced_job_id,
         expense_item_count=current_stats["expense_item_count"],
         classified_expense_item_count=current_stats["classified_expense_item_count"],
@@ -1410,10 +1411,6 @@ def list_reconciliation_candidates(
         )
 
     rows = session.execute(query.order_by(ExpenseItem.expense_date.desc(), ExpenseItem.created_at.desc())).all()
-    approval_ids = {approval.id for _, approval, _ in rows if approval is not None}
-    if approval_ids:
-        # Fetch large original forms once per approval, not once per joined expense row.
-        session.scalars(select(ApprovalInstance).where(ApprovalInstance.id.in_(approval_ids))).all()
     line_document_ids = {
         expense.source_document_id.split(":", 1)[0]
         for expense, _approval, _template in rows
@@ -1487,17 +1484,11 @@ def list_reconciliation_candidates(
             remaining_expense_amount,
             approval_total_amount=approval_total_amount,
         )
-        if approval is not None and approval.id not in approval_response_cache:
-            response = approval_instance_response(approval, approval_stats.get(approval.id))
-            if compact:
-                response = response.model_copy(update={"raw_payload": None})
-            approval_response_cache[approval.id] = response
-            display_fields_cache[approval.id] = display_fields_for_instance(mappings_by_template, approval)
         candidate = ReconciliationExpenseCandidate(
             expense_item=expense,
-            approval_instance=approval_response_cache.get(approval.id) if approval is not None else None,
+            approval_instance=None,
             template_name=template.name if template else None,
-            display_fields=display_fields_cache.get(approval.id, {}) if approval is not None else {},
+            display_fields={},
             remaining_amount=remaining_expense_amount,
             score=score,
             reason=reason,
@@ -1524,11 +1515,30 @@ def list_reconciliation_candidates(
         ),
         reverse=True,
     )
+    selected_candidates = candidates[: min(page_size, 100)]
+    approvals_by_expense = {expense.id: approval for expense, approval, _ in rows}
+    selected_approvals = {approval.id: approval for candidate in selected_candidates
+                          if (approval := approvals_by_expense.get(candidate.expense_item.id)) is not None}
+    payload_ids = [approval.id for approval in selected_approvals.values()
+                   if not compact or mappings_by_template.get(approval.template_id)]
+    if payload_ids:
+        # Rank first; large original forms are loaded only for displayed approvals.
+        session.scalars(select(ApprovalInstance).where(ApprovalInstance.id.in_(payload_ids))).all()
+    for candidate in selected_candidates:
+        approval = approvals_by_expense.get(candidate.expense_item.id)
+        if approval is None:
+            continue
+        if approval.id not in approval_response_cache:
+            approval_response_cache[approval.id] = approval_instance_response(
+                approval, approval_stats.get(approval.id), compact=compact)
+            display_fields_cache[approval.id] = display_fields_for_instance(mappings_by_template, approval)
+        candidate.approval_instance = approval_response_cache[approval.id]
+        candidate.display_fields = display_fields_cache[approval.id]
     return ApiEnvelope(
         data=ReconciliationCandidateResult(
             bank_transaction=bank_transaction,
             remaining_amount=remaining_bank_amount,
-            candidates=candidates[: min(page_size, 100)],
+            candidates=selected_candidates,
         )
     )
 

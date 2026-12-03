@@ -1496,6 +1496,7 @@ class ApprovalStoreUpdate(BaseModel):
 
 
 class ApprovalInstanceRead(BaseModel):
+    mapped_total_amount: Decimal | None = None
     store_issue: str | None = None
     title: str | None = None
     expense_scope: str = "operating"

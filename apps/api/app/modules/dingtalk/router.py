@@ -5256,7 +5256,10 @@ def read_approval_instance(
         ensure_store_access(session, current_user, instance.store_id)
     else:
         ensure_permission(session, current_user, "dingtalk.view")
-    return ApiEnvelope(data=approval_instance_read(session, instance))
+    result = approval_instance_read(session, instance)
+    mapped = mapped_values_for_template(session, instance.template_id, approval_raw_payload(instance))
+    result.mapped_total_amount = parse_decimal(mapped.get("amount"))
+    return ApiEnvelope(data=result)
 
 
 @router.get("/approval-instances", response_model=ApiEnvelope[Page[ApprovalInstanceRead]])

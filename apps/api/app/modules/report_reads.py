@@ -87,3 +87,21 @@ def memoized_read(namespace: str, *, clone=deepcopy):
         return wrapped
 
     return decorate
+
+
+def scoped_report_read(function):
+    """Enable existing read reuse for a whole endpoint, including nested calls.
+
+    Scope lives only in the supplied SQLAlchemy session during this call; writes
+    invalidate it through report_read_scope. No user data is cached globally.
+    """
+    sig = signature(function)
+
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        bound = sig.bind(*args, **kwargs)
+        bound.apply_defaults()
+        with report_read_scope(bound.arguments["session"]):
+            return function(*args, **kwargs)
+
+    return wrapped

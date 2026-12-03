@@ -1,4 +1,7 @@
 "use client";
+import { ApprovalAmountCheck } from "../../../components/ApprovalAmountCheck";
+import { ApprovalFormContent } from "../../../components/ApprovalFormContent";
+import { approvalFormPayload } from "../../../lib/approvalForm";
 import { approvalStatusMeta } from "../../../lib/approvalStatus";
 
 import { Alert, Button, Card, DatePicker, Descriptions, Drawer, Empty, Image, Input, Modal, Select, Space, Table, Tag, Tooltip, Typography, message } from "antd";
@@ -77,7 +80,7 @@ function manualMarkDisabledReason(instance: ApprovalInstance) {
 function approvalPayload(instance: ApprovalInstance) {
   if (!instance.raw_payload) return null;
   try {
-    return JSON.parse(instance.raw_payload) as Record<string, unknown>;
+    return approvalFormPayload(instance.raw_payload);
   } catch {
     return null;
   }
@@ -124,35 +127,6 @@ function approvalMatchStatusMeta(status?: string | null) {
     unparsed: { label: "未匹配", color: "gold" },
   };
   return statusMap[normalized] ?? { label: "未匹配", color: "gold" };
-}
-
-function parseDingTalkTableValue(value: unknown): DingTalkTableRow[] {
-  if (!value) return [];
-  if (typeof value === "string") {
-    try {
-      return parseDingTalkTableValue(JSON.parse(value));
-    } catch {
-      return [];
-    }
-  }
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((row) => {
-      if (!row || typeof row !== "object") return null;
-      const source = row as Record<string, unknown>;
-      const cells = source.rowValue ?? source.row_value ?? source.value;
-      if (!Array.isArray(cells)) return source;
-      const parsed: DingTalkTableRow = {};
-      cells.forEach((cell) => {
-        if (!cell || typeof cell !== "object") return;
-        const item = cell as Record<string, unknown>;
-        const label = item.label ?? item.name ?? item.title;
-        if (!label) return;
-        parsed[String(label)] = item.value ?? item.ext_value ?? item.extValue ?? "";
-      });
-      return parsed;
-    })
-    .filter((row): row is DingTalkTableRow => Boolean(row));
 }
 
 function parseUrlValues(value: unknown): string[] {
@@ -414,24 +388,6 @@ export default function StoreLedgerApprovalsPage() {
   const selectedApprovalPayload = useMemo(() => {
     return selectedApproval ? approvalPayload(selectedApproval) : null;
   }, [selectedApproval]);
-  const selectedApprovalFields = useMemo<DingTalkFormField[]>(() => {
-    const fields = selectedApprovalPayload?.form_component_values ?? selectedApprovalPayload?.formComponentValues;
-    return Array.isArray(fields) ? fields.filter((item) => item && typeof item === "object") : [];
-  }, [selectedApprovalPayload]);
-  const selectedApprovalBasicFields = useMemo(() => {
-    return selectedApprovalFields.filter((field) => {
-      const componentType = field.componentType ?? field.component_type;
-      return componentType !== "TableField" && !parseDingTalkTableValue(fieldValue(field)).length;
-    });
-  }, [selectedApprovalFields]);
-  const selectedApprovalTables = useMemo(() => {
-    return selectedApprovalFields
-      .map((field) => ({
-        name: fieldLabel(field),
-        rows: parseDingTalkTableValue(fieldValue(field)),
-      }))
-      .filter((table) => table.rows.length > 0);
-  }, [selectedApprovalFields]);
   const selectedApprovalOperations = useMemo(
     () => payloadArray(selectedApprovalPayload, "operation_records", "operationRecords", "tasks", "task_list", "taskList"),
     [selectedApprovalPayload],
@@ -443,13 +399,15 @@ export default function StoreLedgerApprovalsPage() {
     const request = ++detailRequest.current;
     try {
       setDetailAttachments([]);
-      const [detail, attachmentPage] = await Promise.all([
+      const [detail, attachmentPage] = await Promise.allSettled([
         apiClient.dingtalk.readApprovalInstance(approval.id),
         apiClient.attachments.list(`?resource_type=approval_instance&resource_id=${encodeURIComponent(approval.id)}&page_size=100`),
       ]);
       if (request !== detailRequest.current) return;
-      setSelectedApproval((current) => current?.id === approval.id ? detail : current);
-      setDetailAttachments(attachmentPage.items);
+      if (detail.status === "fulfilled") setSelectedApproval((current) => current?.id === approval.id ? detail.value : current);
+      else throw detail.reason;
+      if (attachmentPage.status === "fulfilled") setDetailAttachments(attachmentPage.value.items);
+      else message.warning("审批正文已加载，附件读取失败，请重试");
     } catch (error) {
       if (request === detailRequest.current) setErrorMessage(error instanceof Error ? error.message : "无法加载审批单详情");
     } finally {
@@ -816,39 +774,8 @@ export default function StoreLedgerApprovalsPage() {
 
             <div className="dingtalk-approval-layout">
               <div className="dingtalk-approval-layout__main">
-                <Card size="small" title="审批详情">
-                  {selectedApprovalBasicFields.length ? (
-                    <div className="dingtalk-approval-field-list">
-                      {selectedApprovalBasicFields.map((field, index) => (
-                        <div className="dingtalk-approval-field" key={`${fieldLabel(field)}-${index}`}>
-                          <div className="dingtalk-approval-field__label">{fieldLabel(field)}</div>
-                          <div className="dingtalk-approval-field__value">{renderDingTalkValue(fieldValue(field))}</div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <Typography.Text type="secondary">暂无审批字段</Typography.Text>
-                  )}
-                </Card>
-
-                {selectedApprovalTables.map((table) => {
-                  const keys = Array.from(new Set(table.rows.flatMap((row) => Object.keys(row))));
-                  return (
-                    <Card size="small" title={table.name} key={table.name}>
-                      <Table
-                        size="small"
-                        rowKey={(_, index) => `${table.name}-${index}`}
-                        pagination={false}
-                        dataSource={table.rows}
-                        columns={keys.map((key) => ({
-                          title: key,
-                          dataIndex: key,
-                          render: renderDingTalkValue,
-                        }))}
-                      />
-                    </Card>
-                  );
-                })}
+                <ApprovalAmountCheck approval={selectedApproval} />
+                <ApprovalFormContent raw={selectedApproval.raw_payload} renderValue={renderDingTalkValue} />
 
                 <Card size="small" title="报销凭证与附件">
                   {detailAttachments.length ? (

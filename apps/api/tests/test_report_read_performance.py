@@ -151,3 +151,33 @@ def test_scope_exception_removes_cached_results(session):
         read_cache(session)[("test",)] = "temporary"
         raise ValueError("test")
     assert read_cache(session) is None
+
+
+def test_pc_supplement_scope_reuses_work_without_changing_result(client, session):
+    from app.modules.reports.financial import supplement
+
+    store, _, items, banks = salary_fixture(client, session, lines=True)
+    match_bank(client, items[0], banks[0])
+    session.add(DividendOpeningBalance(
+        store_id=store, start_period="2026-06", opening_remaining=1000,
+        historical_profit=0, historical_distribution=0, operating_capital=0,
+        reason="test", updated_by="test"))
+    for month in ["2026-06", "2026-07", "2026-08"]:
+        session.add(Ledger(store_id=store, period=month))
+    session.commit()
+    admin = session.scalar(select(User).where(User.role == "admin"))
+
+    def load():
+        return supplement(store, "2026-10", session, admin).model_dump(mode="json")
+
+    with report_read_scope(session, enabled=False):
+        baseline, before = measure(session, load)
+    actual, after = measure(session, load)
+    assert actual == baseline
+    assert after < before, (before, after)
+    assert read_cache(session) is None
+
+    # Next request sees mutations; there is no cross-request cached financial data.
+    items[0].amount += Decimal("1.23")
+    session.commit()
+    assert load() != actual

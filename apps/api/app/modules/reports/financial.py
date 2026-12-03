@@ -41,6 +41,7 @@ from app.modules.bank.direct_posting import INCOME_TYPES, LABELS as DIRECT_INCOM
 from app.modules.bank.unpaid import completed_payments, mutation_lock
 from app.schemas import ApiEnvelope, BankTransactionRead, ExpenseItemRead
 from app.modules.reports.manual_balance import ManualBalanceUpdate, save_manual_balance
+from app.modules.report_reads import scoped_report_read
 
 router = APIRouter(tags=["financial-report"])
 PERIOD = r"^\d{4}-(0[1-9]|1[0-2])$"
@@ -289,6 +290,7 @@ def historical_category_expenses(session: Session, store_id: str, period: str):
 
 
 @router.get("/reports/financial-supplement")
+@scoped_report_read
 def supplement(
     store_id: str,
     period: str = Query(pattern=PERIOD),
@@ -472,6 +474,7 @@ def update_funding(
 
 
 @router.get("/reports/financial-appendix")
+@scoped_report_read
 def appendix(
     store_id: str,
     period: str = Query(pattern=PERIOD),
