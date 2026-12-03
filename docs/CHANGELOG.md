@@ -23,9 +23,11 @@
 
 ### 收入一键匹配入口修复生产发布
 
-- 时间：2026-12-03 14:38（Asia/Shanghai，开始约），耗时及结果待补。用户授权部署717ca95的门店入口显示修复；本批只更新PC，不发布API/小程序，无迁移。
-- 操作：标准build-prod-images.sh及仓库Dockerfile本地构建，运行镜像检查后只导出PC镜像。deploy-prod-images.sh新增--admin-only以明确只切换admin-web并reload Nginx，保留API/依赖容器。当前构建/发布中，不宣称验收。
-- 分支work/20261203-revenue-entry-deploy-01，前备份backup/20261203-revenue-entry-deploy-01-before（717ca95）；旧PC/API均deploy-20261203-child-links，保留旧镜像/权限600的配置备份。回退仅恢复ADMIN_WEB_IMAGE及PC镜像，不覆盖其他配置/数据库。完成提交建after备份，未推送。
+- 时间：2026-12-03 14:38开始，14:48补齐记录（Asia/Shanghai），耗时约10分钟（估算）。用户授权部署717ca95的门店入口显示修复；本批只更新PC，不发布API/小程序，无迁移。
+- 操作及结果：标准build-prod-images.sh及仓库Dockerfile完成Linux/amd64构建，本地和服务器运行镜像检查通过（96.3 MiB），只导出并上线PC镜像deploy-20261203-revenue-entry。deploy-prod-images.sh新增--admin-only，仅切换admin-web并reload Nginx。API容器ID发布前后一致、镜像仍为deploy-20261203-child-links。
+- 验证：真实Chrome分别从带store_id的门店入口及独立收入对账页进入，均找到唯一可见“一键规则匹配”按钮，点击后预览确认弹窗打开；页面运行错误0，业务写请求0。首页/登录页/健康及未登录401检查通过，20项JS/CSS全部200；bash -n及git diff --check通过。未提交收入匹配，无数据库迁移或人工业务数据修改。
+- 备份和证据：/opt/fin-hub/releases/deploy-20261203-revenue-entry/保留env.before（600）、旧脚本、镜像校验、deploy/smoke日志、browser-check.json和assets-check.json。旧PC镜像deploy-20261203-child-links保留；回退仅恢复ADMIN_WEB_IMAGE及PC镜像，不覆盖其他配置/数据库。
+- 分支work/20261203-revenue-entry-deploy-01，前备份backup/20261203-revenue-entry-deploy-01-before（717ca95），发布脚本/初始记录提交95014f3及不可移动after备份保留。首轮补写完成状态因命令输入编码错误失败，未影响部署；在work/20261203-revenue-entry-publish-record-01补齐本条状态，前备份backup/20261203-revenue-entry-publish-record-01-before（95014f3），完成后建立after备份，仅本地未推送。
 
 
 ### 收入一键匹配门店入口缺失修复
