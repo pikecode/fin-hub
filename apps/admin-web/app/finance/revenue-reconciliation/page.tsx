@@ -631,7 +631,6 @@ export default function RevenueReconciliationPage() {
             </div>
           </div>
           <Space className="reconciliation-summary-card__actions">
-            {selectedStoreId ? <RevenueAutoMatch key={selectedStoreId} storeId={selectedStoreId} banks={allIncomeTransactions} channels={channels} onConfirmed={() => loadStoreWorkspace(selectedStoreId)} /> : null}
             <Button onClick={() => selectedStoreId && loadStoreWorkspace(selectedStoreId)}>刷新</Button>
           </Space>
         </Card>
@@ -650,6 +649,7 @@ export default function RevenueReconciliationPage() {
                 className="data-table-card bank-transaction-panel"
                 extra={
                   <Space size={8} wrap>
+                    {selectedStoreId ? <RevenueAutoMatch key={selectedStoreId} storeId={selectedStoreId} banks={allIncomeTransactions} channels={channels} onConfirmed={() => loadStoreWorkspace(selectedStoreId)} /> : null}
                     <Typography.Text type="secondary">可对账 {transactions.length} 条</Typography.Text>
                     <Typography.Text type="secondary">收入流水总数 {incomeBankTotal} 条</Typography.Text>
                     {hiddenMatchedTransactionCount ? (
