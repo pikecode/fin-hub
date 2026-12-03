@@ -1577,7 +1577,25 @@ export interface DividendFundingSetting {
   preopening_uncovered?: string | null;
 }
 
+export interface AccrualFollowup {
+  period: string;
+  basis: "current";
+  items: Array<{
+    original_id: string; period: string; description: string;
+    category_l1: string; category_l2: string;
+    original_amount: string; supplement_amount: string; reversal_amount: string;
+    effective_amount: string; actual_amount: string | null; difference: string | null;
+    status: "unlinked" | "difference" | "matched" | "needs_review"; reasons: string[];
+    approvals: Array<{
+      approval_id: string; approval_no: string | null; approval_status: string | null;
+      amount: string; entry_ids: string[];
+      details: Array<{ id: string; description: string; category_l1: string | null; category_l2: string | null; amount: string }>;
+    }>;
+  }>;
+}
+
 export interface FinancialReportSupplement extends DividendFundingSetting {
+  previous_accrual_followup?: AccrualFollowup;
   loan_receivable_amount?: string;
   loan_receivables?: Array<{ id: string; borrower: string; amount: string; repaid: string; remaining: string; status: string; events?: Array<{ id: string; kind: string; date: string; amount: string; remark: string; active?: boolean }> }>;
   previous_remaining_undistributed?: string | null;

@@ -333,6 +333,7 @@ def supplement(
         AccrualEntry.store_id == store_id, AccrualEntry.period == period).group_by(AccrualEntry.entry_type))}
     from app.modules.dividend.coverage import construction_metrics
     construction = construction_metrics(funding, totals["cumulative_preopening_coverage"])
+    from app.modules.accrual_reconciliation import accrual_followup
     return ApiEnvelope(
         data={
             "store_id": store_id,
@@ -355,6 +356,7 @@ def supplement(
             "loan_receivable_amount": money(sum((Decimal(row["remaining"]) for row in receivables), Decimal(0))),
             "previous_remaining_undistributed": previous_remaining,
             "accrual_details": accrual_details,
+            "previous_accrual_followup": accrual_followup(session, store_id, previous_period),
             "accrual_totals": {kind: accrual_totals.get(kind, "0.00") for kind in ("accrual", "supplement", "reversal")},
             **construction,
             "total_capital": money(
@@ -362,6 +364,17 @@ def supplement(
             ),
         }
     )
+
+
+@router.get("/reports/accrual-followup")
+def read_accrual_followup(
+    store_id: str, period: str = Query(pattern=PERIOD),
+    session: Session = Depends(get_session), user: User = Depends(get_current_user),
+):
+    authorize(session, user, store_id)
+    from app.modules.accrual_reconciliation import accrual_followup
+    previous_period = (period_date(period) - timedelta(days=1)).strftime("%Y-%m")
+    return ApiEnvelope(data=accrual_followup(session, store_id, previous_period))
 
 
 @router.patch("/reports/financial-bank-balance")

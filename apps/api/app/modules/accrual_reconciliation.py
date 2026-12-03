@@ -3,20 +3,23 @@ import json
 from collections import defaultdict
 from decimal import Decimal
 from sqlalchemy import select
+from sqlalchemy.orm import defer
 from app.models import AccrualEntry, AccrualApprovalLink, ApprovalInstance, ApprovalPaidAccounting, ExpenseItem, ApprovalChangeNotice
 from app.modules.approvals.status import canonical_expense_items
 
 
-def reconciliation_groups(session, store_id):
+def reconciliation_groups(session, store_id, *, root_period=None, include_details=False):
     from app.modules.store_ledgers.router import approval_expense_join_condition
     entries = list(session.scalars(select(AccrualEntry).where(AccrualEntry.store_id == store_id)))
     roots = [e for e in entries if e.entry_type == "accrual"]
+    if not any(root_period is None or e.period == root_period for e in roots):
+        return []
     families = defaultdict(list)
     for entry in entries:
         families[entry.original_id or entry.id].append(entry)
     links = list(session.scalars(select(AccrualApprovalLink).where(AccrualApprovalLink.original_id.in_([e.id for e in roots]), AccrualApprovalLink.active.is_(True))))
     approval_ids = {link.approval_id for link in links}
-    approvals = {a.id: a for a in session.scalars(select(ApprovalInstance).where(ApprovalInstance.id.in_(approval_ids)))}
+    approvals = {a.id: a for a in session.scalars(select(ApprovalInstance).options(defer(ApprovalInstance.raw_payload)).where(ApprovalInstance.id.in_(approval_ids)))}
     items = defaultdict(list)
     for aid, item in session.execute(select(ApprovalInstance.id, ExpenseItem).join(ExpenseItem, approval_expense_join_condition()).where(ApprovalInstance.id.in_(approval_ids), ExpenseItem.expense_scope == "operating")):
         items[aid].append(item)
@@ -51,6 +54,8 @@ def reconciliation_groups(session, store_id):
         for item_id in ids: owners[item_id].add(link.original_id)
     result = []
     for root in sorted(roots, key=lambda e: (e.period, e.id), reverse=True):
+        if root_period is not None and root.period != root_period:
+            continue
         family = families[root.id]
         effective = sum((e.amount * (-1 if e.entry_type == "reversal" else 1) for e in family), Decimal(0))
         root_links = by_root[root.id]
@@ -71,4 +76,30 @@ def reconciliation_groups(session, store_id):
             "difference": f"{difference:.2f}" if difference is not None else None,
             "status": status, "reasons": reasons, "basis": "approval_amount",
             "approval_count": len({link.approval_id for link in root_links}), "detail_count": len(actual_items)})
+        if include_details:
+            associated = []
+            for aid in sorted({link.approval_id for link in root_links}):
+                approval = approvals.get(aid)
+                referenced = set().union(*(selected[link.id] for link in root_links if link.approval_id == aid))
+                details = [item for item in items.get(aid, []) if item.id in referenced]
+                associated.append({"approval_id": aid,
+                    "approval_no": approval.approval_no if approval else None,
+                    "approval_status": approval.approval_status if approval else None,
+                    "amount": f"{sum((item.amount for item in details), Decimal(0)):.2f}",
+                    "entry_ids": sorted({link.entry_id or link.original_id for link in root_links if link.approval_id == aid}),
+                    "details": [{"id": item.id, "description": item.description,
+                        "category_l1": item.category_l1, "category_l2": item.category_l2,
+                        "amount": f"{item.amount:.2f}"} for item in details]})
+            result[-1].update(period=root.period, description=root.remark,
+                category_l1=root.category_l1, category_l2=root.category_l2,
+                original_amount=f"{root.amount:.2f}",
+                supplement_amount=f"{sum((e.amount for e in family if e.entry_type == 'supplement'), Decimal(0)):.2f}",
+                reversal_amount=f"{sum((e.amount for e in family if e.entry_type == 'reversal'), Decimal(0)):.2f}",
+                approvals=associated)
     return result
+
+
+def accrual_followup(session, store_id, previous_period):
+    """Current verification of the previous month's original accruals, independent of closing."""
+    return {"period": previous_period, "basis": "current", "items": reconciliation_groups(
+        session, store_id, root_period=previous_period, include_details=True)}
