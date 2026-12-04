@@ -21,6 +21,15 @@
 
 ## 2026-12-04
 
+### 小程序核验API发布与微信开发版本上传
+
+- 时间：2026-12-04 07:54开始，08:01完成验收、08:02完成记录（Asia/Shanghai，约），耗时约8分钟。用户要求继续小程序同步；源码b8de40bb9bc5ba618ffa0d3f29a0d7ddcfb096c9，API新增只读入口和导出展示，无迁移。
+- API发布：本地仓库apps/api/Dockerfile构建Linux/amd64 API镜像，98,010,196字节压缩包上传后SHA256通过；标准deploy-prod-images.sh新增--api-only参数后于07:59:05仅切换API至deploy-20261204-miniapp-accrual，running、重启0。PC保持deploy-20261203-ui-accrual-review及原StartedAt，未重启PC/数据库/Redis；迁移保持20261203_0051。就绪首轮检查非零，独立重试后首页/登录/健康/未登录401通过，未发生回退。
+- 生产只读验收：小程序Bearer入口与PC核验结果完全一致，三个门店11月原计提分别1/2/6笔，接口0.118/0.019/0.039秒；金海店12月小程序整份报表4.834秒且含上月6笔；原审批7097元、2条完整费用明细，返回不含原始大表单。无token返回401；核验前后有效计提关联57、收入已确认1771均不变，业务写请求0。门店撤权及只读范围用开发阶段18项隔离测试验证，未在生产造样本或修改权限。
+- 微信上传：08:00开发版本2026.12.04上传成功（CLI明确Using AppID wx770454dba63e25f0，TOTAL 447511 bytes / 437.0KB），回执reports/miniapp-upload/20261204.json（600）及/tmp/finhub-miniapp-accrual-upload.log；版本描述为上月计提核验、独立刷新、审批及凭证查看、导出核验清单。Tabbar四入口保留。开发版未设置体验版、未提审、未正式发布，未真机验收；查看入口为报表→支出分析→上月计提关联核验。
+- 备份/证据：/opt/fin-hub/releases/deploy-20261204-miniapp-accrual/保存env.before（600）、15MB自定义数据库备份（600，pg_restore目录354行、SHA256旁存）、部署脚本前后版本、镜像/迁移/源码提交、构建/测试/部署/smoke/API校验日志及微信上传回执。旧API镜像保留，PC版本未变；git diff --check通过。
+- 状态：API生产发布及微信开发版本上传完成，提交后建backup/20261204-miniapp-release-01-after；分支work/20261204-miniapp-release-01，前备份backup/20261204-miniapp-release-01-before（b8de40b），仅本地未推送、未合并main，远程Git尚未备份。API回退使用旧deploy-20261203-ui-accrual-review镜像与相应配置，客户端回退需另行重新编译上传；新开发版独立刷新/审批页依赖新API，回退需评估兼容，不恢复数据库。体验使用需在微信后台设置体验版，正式上线需审核通过后发布。
+
 ### 小程序上月计提核验及关联审批查看
 
 - 时间：2026-12-04 07:43开始，07:53完成开发验证（Asia/Shanghai），耗时约10分钟。用户要求继续小程序功能同步，沿用PC上月原计提的当前关联核验逻辑，保留Tabbar。
