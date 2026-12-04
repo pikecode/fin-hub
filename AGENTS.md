@@ -26,3 +26,9 @@
 - 前端生产构建统一使用 `scripts/build-prod-images.sh` 和仓库 `apps/admin-web/Dockerfile`，预构建部署使用 `scripts/deploy-prod-images.sh`。
 - 禁止临时 Dockerfile `FROM` 旧 fin-hub-admin-web build/deploy 镜像追加 COPY/RUN；缓存通过构建缓存复用，不能通过递归继承旧应用镜像复用。
 - 发布运行镜像必须通过 `python3 scripts/check-admin-image.py IMAGE`；检查失败先修复构建路径，不绕过。直接手写 Docker 命令也须执行该检查。
+
+## 小程序版本号
+
+- 微信小程序版本号禁止使用日期或日期格式，不能把上传成功等同于版本命名正确。
+- 沿用用户已确认的版本号及递增规则，不重复询问已有明确依据的规则。缺少上一正确版本或递增依据时先查记录，仍找不到则向用户核实，禁止自行猜测或用日期顶替。
+- `package.json` 的项目包版本不作为微信开发版、体验版或正式版的历史版本依据。日期可用于日志和备份文件名，不用于小程序上传版本号。
