@@ -84,6 +84,37 @@ def match_bank(client, item, bank):
     return match_id
 
 
+def test_explicit_search_keeps_unconfirmed_candidate_visible_without_confirming(client, session):
+    from app.models import ExpenseBankMatch
+
+    store, approval, items, banks = salary_fixture(client, session)
+    response = client.post('/api/matches', json={
+        'expense_item_id': items[0].id, 'bank_transaction_id': banks[0].id,
+        'amount': str(banks[0].amount), 'accounting_period': '2026-09',
+        'category_l1': '人力成本', 'category_l2': '职工薪酬',
+    })
+    assert response.status_code == 201, response.text
+    match_id = response.json()['data']['id']
+    endpoint = '/api/matches/reconciliation/candidates'
+    query = {'store_id': store, 'approval_only': True, 'compact': True}
+    assert client.get(endpoint, params=query).json()['data']['candidates'] == []
+    query['approval_no'] = approval.approval_no
+    result = client.get(endpoint, params=query)
+    assert result.status_code == 200
+    candidates = result.json()['data']['candidates']
+    assert len(candidates) == 1
+    assert candidates[0]['approval_instance']['candidate_match_count'] == 1
+    assert candidates[0]['approval_instance']['confirmed_match_amount'] == '0.00'
+    assert candidates[0]['remaining_amount'] == '60000.00'
+    session.expire_all()
+    assert session.get(ExpenseBankMatch, match_id).status == 'candidate'
+    other_store = client.post('/api/stores', json={'name': '候选搜索其他店'}).json()['data']['id']
+    assert client.get(endpoint, params={**query, 'store_id': other_store}).json()['data']['candidates'] == []
+    approval.approval_status = 'withdrawn'
+    session.commit()
+    assert client.get(endpoint, params=query).json()['data']['candidates'] == []
+
+
 def test_partial_approval_follows_confirmed_payments_and_reappears_on_unmatch(client, session):
     store, approval, items, banks = salary_fixture(client, session)
     endpoint = "/api/matches/reconciliation/partial-approvals"
