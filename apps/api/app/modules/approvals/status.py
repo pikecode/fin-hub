@@ -2,7 +2,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import and_, exists, func, or_, select, tuple_
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session, aliased, load_only
 
 from app.models import ApprovalInstance, ExpenseBankMatch, ExpenseItem, MatchStatus
 
@@ -145,6 +145,9 @@ def approval_expense_stats_map(
         return {}
     expense_rows = session.execute(
         select(ExpenseItem, ApprovalInstance.id)
+        .options(load_only(ExpenseItem.id, ExpenseItem.amount, ExpenseItem.category_l1,
+            ExpenseItem.category_l2, ExpenseItem.preopening_category_id,
+            ExpenseItem.sync_conflict_status, ExpenseItem.source, ExpenseItem.source_document_id))
         .join(
             ApprovalInstance,
             or_(
