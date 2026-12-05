@@ -33,6 +33,42 @@ def measure(session, function):
         event.remove(engine, "before_cursor_execute", count)
 
 
+def test_canonical_summary_filter_preserves_prefix_and_scope_semantics(client, session):
+    from sqlalchemy import and_, exists, func, or_
+    from sqlalchemy.orm import aliased
+    from app.modules.approvals.status import canonical_expense_condition
+
+    store, _, _, _ = salary_fixture(client, session, lines=True)
+    for document, scope, conflict in [
+        ("prefix", "operating", None),
+        ("prefix:1", "operating", "source_removed"),
+        ("prefix-long", "operating", None),
+        ("prefix-long:1:2", "operating", None),
+        ("other", "operating", None),
+        ("other:1", "preopening", None),
+        (None, "operating", None),
+        ("", "operating", None),
+        (":1", "operating", None),
+    ]:
+        session.add(ExpenseItem(store_id=store, ledger_period="2026-09",
+            source="dingtalk", source_document_id=document, expense_scope=scope,
+            sync_conflict_status=conflict, description="canonical regression",
+            amount=1, expense_date=date(2026, 9, 1)))
+    session.commit()
+    line = aliased(ExpenseItem)
+    old = and_(or_(ExpenseItem.sync_conflict_status.is_(None),
+                   ExpenseItem.sync_conflict_status != "source_removed"),
+        ~and_(ExpenseItem.source == "dingtalk", ExpenseItem.source_document_id.is_not(None),
+            ~ExpenseItem.source_document_id.contains(":"), exists(select(line.id).where(
+                line.store_id == ExpenseItem.store_id,
+                line.expense_scope == ExpenseItem.expense_scope,
+                line.source == "dingtalk",
+                func.starts_with(line.source_document_id, ExpenseItem.source_document_id + ":")))))
+    expected = set(session.scalars(select(ExpenseItem.id).where(old)))
+    actual = set(session.scalars(select(ExpenseItem.id).where(canonical_expense_condition())))
+    assert actual == expected
+
+
 @pytest.mark.parametrize("mode", ["legacy", "paid", "allocated"])
 def test_all_period_plan_reuse_keeps_cent_exact_results(client, session, mode):
     store, approval, items, banks = salary_fixture(client, session, lines=True)

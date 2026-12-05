@@ -97,6 +97,9 @@ export function StoreFinancialReportView({ storeId, period }: StoreFinancialRepo
   const [isHtmlExporting, setIsHtmlExporting] = useState(false);
   const [expandedCategories, setExpandedCategories] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [supplementLoading, setSupplementLoading] = useState(true);
+  const [supplementError, setSupplementError] = useState<string | null>(null);
+  const [supplementRetry, setSupplementRetry] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [detail, setDetail] = useState<ExpenseItem[]>([]);
   const [detailTitle, setDetailTitle] = useState("");
@@ -119,17 +122,24 @@ export function StoreFinancialReportView({ storeId, period }: StoreFinancialRepo
     setIsLoading(true);
     setData(null);
     setErrorMessage(null);
-    setSupplement(null);
     setFollowup(undefined); setFollowupError(null); setFollowupLoading(false); ++followupRequest.current;
     setTargetOpen(false); setBalanceOpen(false);
-    Promise.all([
-      apiClient.storeLedgers.report(storeId, `?period=${encodeURIComponent(period)}`),
-      apiClient.request<FinancialReportSupplement>(`/api/reports/financial-supplement?${new URLSearchParams({ store_id: storeId, period })}`, { cache: "no-store" }),
-    ]).then(([workspace, extra]) => { if (!ignore) { setData(workspace); setSupplement(extra); setFollowup(current => current ?? extra.previous_accrual_followup); } })
+    apiClient.storeLedgers.report(storeId, `?period=${encodeURIComponent(period)}`)
+      .then(workspace => { if (!ignore) setData(workspace); })
       .catch((error) => { if (!ignore) setErrorMessage(error instanceof Error ? error.message : "报表加载失败"); })
       .finally(() => { if (!ignore) setIsLoading(false); });
     return () => { ignore = true; };
   }, [period, storeId]);
+
+  useEffect(() => {
+    let ignore = false;
+    setSupplement(null); setSupplementLoading(true); setSupplementError(null);
+    apiClient.request<FinancialReportSupplement>(`/api/reports/financial-supplement?${new URLSearchParams({ store_id: storeId, period })}`, { cache: "no-store" })
+      .then(extra => { if (!ignore) { setSupplement(extra); setFollowup(current => current ?? extra.previous_accrual_followup); } })
+      .catch(error => { if (!ignore) setSupplementError(error instanceof Error ? error.message : "补充统计加载失败"); })
+      .finally(() => { if (!ignore) setSupplementLoading(false); });
+    return () => { ignore = true; };
+  }, [period, storeId, supplementRetry]);
 
   async function refreshFollowup() {
     const id = ++followupRequest.current;
@@ -611,6 +621,10 @@ export function StoreFinancialReportView({ storeId, period }: StoreFinancialRepo
         <InputNumber stringMode min="0" max="999999999999.99" precision={2} value={targetValue} onChange={(value) => setTargetValue(value == null ? null : String(value))} disabled={targetSaving} addonAfter="元" style={{ width: "100%" }} />
       </Modal>
       {errorMessage ? <Alert type="error" showIcon message="报表加载失败" description={errorMessage} /> : null}
+      {!isLoading && data && stats && !supplement ? <Card title={`经营概览 · ${formatPeriod(data.period)}`}>
+        <Typography.Paragraph>营业收入：{formatMoney(stats.income)}　经营支出：{formatMoney(stats.expense)}　净利润：{formatMoney(stats.netProfit)}</Typography.Paragraph>
+        {supplementLoading ? <Alert type="info" showIcon message="历史累计、分红及计提核验正在加载，完成后展示完整报表。" /> : <Alert type="error" showIcon message="补充统计加载失败" description={supplementError} action={<Button onClick={() => setSupplementRetry(value => value + 1)}>重试</Button>} />}
+      </Card> : null}
       {isLoading ? <div className="store-financial-report__loading"><Card loading /><Card loading /></div> : data && metrics && stats && supplement ? <>
         <div className="store-financial-report__hero"><div><Typography.Text className="store-financial-report__eyebrow">门店财务报表 · {formatPeriod(data.period)}</Typography.Text><Typography.Title level={2}>经营全景</Typography.Title><Typography.Text type="secondary">收入按录入日期统计，支出按入账月份统计，门店预充值、备用金/借款及异常费用不计入经营支出。</Typography.Text></div><div className="store-financial-report__hero-actions"><Tag color={data.selected_ledger?.status === "closed" ? "green" : "gold"}>{data.selected_ledger?.status === "closed" ? "已封账" : "进行中"}</Tag><Button icon={<DownloadOutlined />} loading={isHtmlExporting} disabled={isMajorExpenseVoucherLoading || isPdfExporting} onClick={() => void exportHtml()}>导出 HTML</Button><Button type="primary" icon={<FilePdfOutlined />} loading={isPdfExporting} disabled={isMajorExpenseVoucherLoading || isHtmlExporting} onClick={() => void exportPdf()}>导出 PDF</Button></div></div>
         {reportGroups(data, supplement).map((group) => <Card key={group.title} className={`report-summary report-summary--${group.title === "门店支出" ? "expense" : "default"}`} title={group.title}
@@ -684,7 +698,7 @@ export function StoreFinancialReportView({ storeId, period }: StoreFinancialRepo
             locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无主要支出凭证" /> }}
           />
         </Card>
-      </> : isLoading ? <Card loading /> : <Empty description="暂无报表数据" />}
+      </> : isLoading ? <Card loading /> : !data ? <Empty description="暂无报表数据" /> : null}
       <Modal title={`${detailTitle} · 费用明细`} open={isDetailOpen} onCancel={() => setIsDetailOpen(false)} footer={null} width={900}><Table rowKey="id" loading={isDetailLoading} columns={detailColumns} dataSource={detail} pagination={{ pageSize: 10 }} /></Modal>
       <Modal title={voucherModalTitle} open={isVoucherOpen} onCancel={closeVoucherModal} footer={null} width={760}>
         <Table
