@@ -470,6 +470,16 @@ def update_expense_item(
     session: Session = Depends(get_session),
     current_user: User = Depends(require_permission("reconciliation.manage")),
 ) -> ApiEnvelope[ExpenseItemRead]:
+    return apply_expense_item_update(item_id, payload, session, current_user)
+
+
+def apply_expense_item_update(
+    item_id: str,
+    payload: ExpenseItemUpdate,
+    session: Session,
+    current_user: User,
+    *, commit: bool = True,
+) -> ApiEnvelope[ExpenseItemRead]:
     item = session.get(ExpenseItem, item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Expense item not found")
@@ -511,6 +521,9 @@ def update_expense_item(
         summary=f"更新支出：{item.description}",
         metadata=changes,
     )
-    session.commit()
+    if commit:
+        session.commit()
+    else:
+        session.flush()
     session.refresh(item)
     return ApiEnvelope(data=item)

@@ -537,6 +537,8 @@ export function createApiClient(options: ApiClientOptions) {
         }),
     },
     matches: {
+      finalize: (payload: MatchCreate & { paid_accounting?: boolean; detail_categories: { expense_item_id: string; category_l1?: string | null; category_l2?: string | null }[] }) =>
+        request<ExpenseBankMatch>("/api/matches/finalize", { method: "POST", body: JSON.stringify(payload) }),
       approvalAccounting: (approvalId: string) => request<ApprovalAccountingPlan>(`/api/matches/approval-accounting/${encodeURIComponent(approvalId)}`),
       list: (params = "") => request<Page<ExpenseBankMatch>>(`/api/matches${params}`),
       create: (payload: MatchCreate) =>

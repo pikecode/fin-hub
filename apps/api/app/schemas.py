@@ -810,6 +810,17 @@ class MatchCreate(BaseModel):
     reason: str | None = None
 
 
+class MatchDetailCategory(BaseModel):
+    expense_item_id: str
+    category_l1: str | None = None
+    category_l2: str | None = None
+
+
+class MatchFinalize(MatchCreate):
+    detail_categories: list[MatchDetailCategory] = Field(default_factory=list, max_length=500)
+    paid_accounting: bool = False
+
+
 class MatchRead(MatchCreate):
     accrual_covered_amount: Decimal = Decimal(0)
     model_config = ConfigDict(from_attributes=True)
