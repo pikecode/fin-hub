@@ -624,6 +624,7 @@ export default function DingTalkPage() {
   const [templateNodes, setTemplateNodes] = useState<ApprovalTemplateNode[]>([]);
   const [fieldCandidates, setFieldCandidates] = useState<TemplateFieldCandidate[]>([]);
   const [syncJobs, setSyncJobs] = useState<SyncJob[]>([]);
+  const syncJobsRequest = useRef<Promise<SyncJob[]> | null>(null);
   const previousRunningSyncIds = useRef<Set<string>>(new Set());
   const [approvalInstances, setApprovalInstances] = useState<ApprovalInstance[]>([]);
   const [instancePage, setInstancePage] = useState(1);
@@ -861,9 +862,7 @@ export default function DingTalkPage() {
     const results = await Promise.allSettled([
       apiClient.dingtalk.readConfig(),
       apiClient.dingtalk.readAutoSyncSetting(),
-      loadAllDingTalkPages((page, pageSize) =>
-        apiClient.dingtalk.listSyncJobs(`?page=${page}&page_size=${pageSize}`),
-      ),
+      readSyncJobs(),
       apiClient.dingtalk.readSyncReadiness(),
       loadAllDingTalkPages((page, pageSize) => apiClient.stores.list(`?page=${page}&page_size=${pageSize}`), 200),
     ]);
@@ -907,11 +906,20 @@ export default function DingTalkPage() {
     setIsLoading(false);
   }
 
+  function readSyncJobs(): Promise<SyncJob[]> {
+    if (syncJobsRequest.current) return syncJobsRequest.current;
+    const request = loadAllDingTalkPages((page, pageSize) =>
+      apiClient.dingtalk.listSyncJobs(`?page=${page}&page_size=${pageSize}`),
+    ).finally(() => {
+      if (syncJobsRequest.current === request) syncJobsRequest.current = null;
+    });
+    syncJobsRequest.current = request;
+    return request;
+  }
+
   async function refreshSyncJobs() {
     try {
-      const items = await loadAllDingTalkPages((page, pageSize) =>
-        apiClient.dingtalk.listSyncJobs(`?page=${page}&page_size=${pageSize}`),
-      );
+      const items = await readSyncJobs();
       setSyncJobs(items);
       return items;
     } catch {
@@ -976,9 +984,7 @@ export default function DingTalkPage() {
     const results = await Promise.allSettled([
       apiClient.dingtalk.readConfig(),
       apiClient.dingtalk.listTemplates("?page_size=200"),
-      loadAllDingTalkPages((page, pageSize) =>
-        apiClient.dingtalk.listSyncJobs(`?page=${page}&page_size=${pageSize}`),
-      ),
+      readSyncJobs(),
     ]);
     const [configResult, templateResult, jobResult] = results;
     const errors: string[] = [];
