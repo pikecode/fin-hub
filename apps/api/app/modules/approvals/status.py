@@ -1,7 +1,7 @@
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select, tuple_
 from sqlalchemy.orm import Session, aliased
 
 from app.models import ApprovalInstance, ExpenseBankMatch, ExpenseItem, MatchStatus
@@ -93,12 +93,12 @@ def approval_expense_stats(
 def canonical_expense_condition():
     """Exclude obsolete unmatched lines and duplicate whole-approval summaries."""
     line = aliased(ExpenseItem)
-    has_lines = exists(
-        select(line.id).where(
-            line.store_id == ExpenseItem.store_id,
-            line.expense_scope == ExpenseItem.expense_scope,
+    has_lines = tuple_(ExpenseItem.store_id, ExpenseItem.expense_scope,
+                       ExpenseItem.source_document_id).in_(
+        select(line.store_id, line.expense_scope,
+               func.split_part(line.source_document_id, ":", 1)).where(
             line.source == "dingtalk",
-            func.starts_with(line.source_document_id, ExpenseItem.source_document_id + ":"),
+            line.source_document_id.contains(":"),
         )
     )
     return and_(

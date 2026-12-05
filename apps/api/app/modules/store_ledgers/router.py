@@ -162,6 +162,7 @@ def confirmed_accounting_expense_rows(session: Session, store_id: str, period: s
     return rows
 
 
+@memoized_read("monthly-profit", clone=lambda value: value)
 def calculate_store_ledger_profit(session: Session, store_id: str, period: str) -> Decimal:
     """Return the same net profit shown by the store-ledger report."""
     income_amount = decimal_sum(session.scalar(select(func.sum(RevenueRecord.gross_amount)).where(
@@ -188,6 +189,12 @@ def calculate_store_ledger_profits(session: Session, store_id: str, periods: lis
     totals = {period: Decimal("0.00") for period in periods}
     if not periods:
         return totals
+    # Accrual accounting must use the canonical monthly path. Detect it before
+    # running the legacy batch queries; monthly results are reused in this read.
+    if session.scalar(select(ExpenseItem.id).where(
+        ExpenseItem.store_id == store_id, ExpenseItem.source == "accrual",
+    ).limit(1)):
+        return {month: calculate_store_ledger_profit(session, store_id, month) for month in periods}
     for period, amount in session.execute(select(
         RevenueRecord.ledger_period, func.sum(RevenueRecord.gross_amount)
     ).where(RevenueRecord.store_id == store_id, RevenueRecord.ledger_period.in_(periods))
@@ -244,8 +251,6 @@ def calculate_store_ledger_profits(session: Session, store_id: str, periods: lis
         ExpenseItem.category_l2, ExpenseItem.amount)
         .where(ExpenseItem.store_id == store_id, or_(ExpenseItem.ledger_period.in_(periods), ExpenseItem.source == "accrual"),
                ExpenseItem.source.in_([REVENUE_FEE_SOURCE, KUAILV_PURCHASE_SOURCE, "bank_direct", "accrual"]))):
-        if source == "accrual":
-            return {month: calculate_store_ledger_profit(session, store_id, month) for month in periods}
         if source == REVENUE_FEE_SOURCE or not is_non_operating_expense(l1, l2):
             totals[period] -= decimal_sum(amount)
     return totals
