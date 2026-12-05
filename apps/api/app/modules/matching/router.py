@@ -51,6 +51,8 @@ from app.schemas import (
     ApprovalInstanceRead,
     AutoMatchResult,
     MatchCreate,
+    MatchFinalize,
+    ExpenseItemUpdate,
     MatchRead,
     Page,
     ReconciliationCandidateResult,
@@ -1116,6 +1118,15 @@ def create_match_candidate(
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ) -> ApiEnvelope[MatchRead]:
+    return _create_match_candidate(payload, session, current_user)
+
+
+def _create_match_candidate(
+    payload: MatchCreate,
+    session: Session,
+    current_user: User,
+    *, commit: bool = True,
+) -> ApiEnvelope[MatchRead]:
     ensure_permission(session, current_user, "reconciliation.manage")
     expense_item = session.get(ExpenseItem, payload.expense_item_id)
     if expense_item is None:
@@ -1178,7 +1189,10 @@ def create_match_candidate(
         existing_match.confirmed_by = None
         existing_match.confirmed_at = None
         refresh_approval_processing_status(session, expense_item.approval_instance_id)
-        session.commit()
+        if commit:
+            session.commit()
+        else:
+            session.flush()
         session.refresh(existing_match)
         return ApiEnvelope(data=existing_match)
 
@@ -1226,7 +1240,10 @@ def create_match_candidate(
             "amount": match.amount,
         },
     )
-    session.commit()
+    if commit:
+        session.commit()
+    else:
+        session.flush()
     session.refresh(match)
     return ApiEnvelope(data=match)
 
@@ -1922,6 +1939,42 @@ def unmatch_reconciliation_record(
     return ApiEnvelope(data=match)
 
 
+@router.post("/finalize", response_model=ApiEnvelope[MatchRead], status_code=201)
+def finalize_match(
+    payload: MatchFinalize,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    ensure_permission(session, current_user, "reconciliation.manage")
+    try:
+        # Source verification runs inside create, before any business changes.
+        # Its independent source refresh may commit and abort, but no candidate
+        # or category edit has been written at that point.
+        match = _create_match_candidate(
+            MatchCreate.model_validate(payload.model_dump()), session, current_user, commit=False,
+        ).data
+        source = session.get(ExpenseItem, match.expense_item_id)
+        approval = accounting.approval_for_item(session, source)
+        from app.modules.expense.router import apply_expense_item_update
+        for detail in payload.detail_categories:
+            item = session.get(ExpenseItem, detail.expense_item_id)
+            if item is None:
+                raise HTTPException(404, "费用明细不存在")
+            ensure_store_access(session, current_user, item.store_id)
+            target = accounting.approval_for_item(session, item)
+            if not approval or not target or target.id != approval.id or item.store_id != source.store_id:
+                raise HTTPException(409, "费用明细不属于当前审批单")
+            apply_expense_item_update(item.id, ExpenseItemUpdate(**detail.model_dump(
+                exclude={"expense_item_id"}, exclude_unset=True)), session, current_user, commit=False)
+        result = _confirm_match(match.id, "admin", payload.paid_accounting, session,
+                                current_user, commit=False, source_verified=True)
+        session.commit()
+        return result
+    except Exception:
+        session.rollback()
+        raise
+
+
 @router.post("/{match_id}/confirm", response_model=ApiEnvelope[MatchRead])
 def confirm_match(
     match_id: str,
@@ -1929,6 +1982,17 @@ def confirm_match(
     paid_accounting: bool = False,
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
+) -> ApiEnvelope[MatchRead]:
+    return _confirm_match(match_id, operator, paid_accounting, session, current_user)
+
+
+def _confirm_match(
+    match_id: str,
+    operator: str,
+    paid_accounting: bool,
+    session: Session,
+    current_user: User,
+    *, commit: bool = True, source_verified: bool = False,
 ) -> ApiEnvelope[MatchRead]:
     ensure_permission(session, current_user, "reconciliation.manage")
     match = session.get(ExpenseBankMatch, match_id)
@@ -1957,7 +2021,8 @@ def confirm_match(
         return ApiEnvelope(data=match)
     if match.status == MatchStatus.REJECTED.value:
         raise HTTPException(status_code=409, detail="Rejected match cannot be confirmed")
-    verify_approval_source(session, expense_item, audit_actor(current_user, operator))
+    if not source_verified:
+        verify_approval_source(session, expense_item, audit_actor(current_user, operator))
     session.refresh(match, with_for_update=True)
     if match.status != MatchStatus.CANDIDATE.value:
         raise HTTPException(409, "匹配候选已失效，请刷新后重新匹配")
@@ -2015,7 +2080,10 @@ def confirm_match(
             "paid_accounting_requested": paid_accounting,
         },
     )
-    session.commit()
+    if commit:
+        session.commit()
+    else:
+        session.flush()
     session.refresh(match)
     accounting.annotate_matches(session, [match])
     return ApiEnvelope(data=match)

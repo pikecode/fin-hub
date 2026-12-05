@@ -1251,7 +1251,11 @@ export default function FinanceReconciliationPage() {
       const selectedExpenseItem = selectedCandidate.expense_item;
       const categoryPath = confirmCategoryPathForExpenseItem(selectedExpenseItem);
       const categoryPayload = categoryPayloadFromPath(categoryPath);
-      const match = await apiClient.matches.create({
+      await apiClient.matches.finalize({
+        paid_accounting: values.paid_accounting === true,
+        detail_categories: Object.entries(confirmDetailCategoryDrafts).flatMap(([expenseItemId, draft]) =>
+          draft.category_path?.length && confirmExpenseItems.some(item => item.id === expenseItemId)
+            ? [{ expense_item_id: expenseItemId, ...categoryPayloadFromPath(draft.category_path) }] : []),
         accrual_coverage: values.accrual_enabled ? { original_id: values.accrual_original_id!, amount: values.accrual_amount!, remark: values.accrual_remark!, confirm_category_difference: !!values.accrual_confirm_category_difference } : undefined,
         bank_transaction_id: selectedTransaction.id,
         expense_item_id: selectedExpenseItem.id,
@@ -1263,13 +1267,6 @@ export default function FinanceReconciliationPage() {
         confidence: selectedCandidate.score,
         reason: values.reason || selectedCandidate.reason,
       });
-      for (const [expenseItemId, draft] of Object.entries(confirmDetailCategoryDrafts)) {
-        if (!draft.category_path?.length) continue;
-        const expenseItem = confirmExpenseItems.find((item) => item.id === expenseItemId);
-        if (!expenseItem) continue;
-        await apiClient.expenseItems.update(expenseItem.id, categoryPayloadFromPath(draft.category_path));
-      }
-      await apiClient.matches.confirm(match.id, "admin", values.paid_accounting === true);
       message.success("匹配已确认");
       setIsConfirmOpen(false);
       setConfirmExpenseItems([]);
