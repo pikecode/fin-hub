@@ -1481,7 +1481,9 @@ def list_reconciliation_candidates(
             and expense.source_document_id in line_document_ids
         ):
             continue
-        if expense.id in active_expense_ids:
+        # An explicit approval lookup must remain searchable even when another
+        # bank has an unconfirmed suggestion. This does not confirm that match.
+        if expense.id in active_expense_ids and not approval_search:
             continue
         remaining_expense_amount = Decimal(expense.amount) - Decimal(confirmed_amounts.get(expense.id) or 0)
         if approval is not None:

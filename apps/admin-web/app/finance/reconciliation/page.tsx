@@ -2206,7 +2206,7 @@ export default function FinanceReconciliationPage() {
                         type="info"
                         showIcon
                         message="当前为审批编号检索结果"
-                        description="已匹配审批单也会展示，供核对历史记录；若确有追加实付，请核对超额原因并在确认时勾选“以实付金额入账”。"
+                        description="已有候选关联或已匹配的审批单也会展示。候选关联尚未确认，不代表已入账；请核对关联流水后操作。若确有追加实付，请核对超额原因并在确认时勾选“以实付金额入账”。"
                       />
                     ) : null}
 	                    <Spin spinning={isCandidateLoading}>
@@ -2234,6 +2234,7 @@ export default function FinanceReconciliationPage() {
                                 </Tooltip>
                                 <div className="approval-candidate-card__main">
                                   <Space size={6} wrap>
+                                    {Number(candidate.approval_instance?.candidate_match_count || 0) > 0 ? <Tag color="orange">已有 {candidate.approval_instance!.candidate_match_count} 笔候选关联（未确认）</Tag> : null}
                                     <Typography.Text strong copyable={{ text: approvalNoText(candidate) }}>
                                       {approvalNoText(candidate)}
                                     </Typography.Text>
