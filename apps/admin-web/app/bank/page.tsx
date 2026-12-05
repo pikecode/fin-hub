@@ -499,6 +499,13 @@ export default function BankPage() {
     const params = new URLSearchParams(buildFilterParams(effectiveFilters, { includePagination: false }).slice(1));
     params.set("page", String(page));
     params.set("page_size", String(pageSize));
+    // Start alongside the list; retain the existing list-first state update and
+    // error handling without leaving an early rejection unhandled.
+    const balanceRequest = queryStoreId
+      ? apiClient.bankBalance.get(queryStoreId).then(
+          value => ({ value }), error => ({ error }),
+        )
+      : Promise.resolve({ value: null });
     try {
       const [storePage, ledgerPage, transactionPage] = await Promise.all([
         getStores(),
@@ -515,8 +522,9 @@ export default function BankPage() {
         appliedFiltersRef.current = effectiveFilters;
       }
       if (queryStoreId) {
-        const balance = await apiClient.bankBalance.get(queryStoreId);
-        if (requestId === loadRequestIdRef.current) setBankBalance(balance);
+        const result = await balanceRequest;
+        if ("error" in result) throw result.error;
+        if (requestId === loadRequestIdRef.current) setBankBalance(result.value);
       } else {
         setBankBalance(null);
       }
