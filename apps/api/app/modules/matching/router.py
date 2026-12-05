@@ -465,8 +465,12 @@ def list_revenue_matches(
     page_size: int = 50,
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
+    revenue_start: date | None = None,
+    revenue_end: date | None = None,
 ) -> ApiEnvelope[Page[RevenueMatchRead]]:
     ensure_permission(session, current_user, "reconciliation.view")
+    if revenue_start and revenue_end and revenue_start > revenue_end:
+        raise HTTPException(status_code=422, detail="营业开始日期不能晚于结束日期")
     query = (
         select(RevenueBankMatch)
         .join(BankTransaction, RevenueBankMatch.bank_transaction_id == BankTransaction.id)
@@ -487,6 +491,17 @@ def list_revenue_matches(
                 & (BankTransaction.ledger_period == ledger_period),
             )
         )
+    if revenue_start or revenue_end:
+        linked = select(RevenueBankMatchRecord.revenue_bank_match_id).join(
+            RevenueRecord, RevenueRecord.id == RevenueBankMatchRecord.revenue_record_id)
+        overlap = []
+        if revenue_start:
+            linked = linked.where(RevenueRecord.revenue_date >= revenue_start)
+            overlap.append(RevenueBankMatch.revenue_end_date >= revenue_start)
+        if revenue_end:
+            linked = linked.where(RevenueRecord.revenue_date <= revenue_end)
+            overlap.append(RevenueBankMatch.revenue_start_date <= revenue_end)
+        query = query.where(or_(and_(*overlap), RevenueBankMatch.id.in_(linked)))
     items, total = paginate(session, query, page, page_size)
     record_ids_by_match = revenue_match_record_ids_map(session, [item.id for item in items])
     return ApiEnvelope(
@@ -1604,13 +1619,15 @@ def list_partial_approvals(
     partials = [(approval, name, stats[approval.id]) for approval, name in rows
         if Decimal(stats[approval.id]["confirmed_match_amount"]) > 0 and Decimal(stats[approval.id]["remaining_match_amount"]) > 0]
     selected = partials[(page - 1) * page_size:page * page_size]
+    paid_ids = set(session.scalars(select(ApprovalPaidAccounting.approval_id).where(
+        ApprovalPaidAccounting.approval_id.in_([approval.id for approval, _, _ in selected])))) if selected else set()
     items = [{"approval_id": approval.id, "approval_no": approval.approval_no or approval.dingtalk_instance_id,
         "applicant_name": approval.applicant_name, "template_name": name, "approval_status": approval.approval_status,
         "processing_status": "partial_matched", "total_amount": stat["total_expense_amount"],
         "matched_amount": stat["confirmed_match_amount"], "remaining_amount": stat["remaining_match_amount"],
         "confirmed_payment_count": stat["confirmed_payment_count"],
         "sync_conflict_count": stat["sync_conflict_expense_item_count"],
-        "paid_accounting": session.get(ApprovalPaidAccounting, approval.id) is not None} for approval, name, stat in selected]
+        "paid_accounting": approval.id in paid_ids} for approval, name, stat in selected]
     return ApiEnvelope(data={"items": items, "total": len(partials), "page": page, "page_size": page_size})
 
 

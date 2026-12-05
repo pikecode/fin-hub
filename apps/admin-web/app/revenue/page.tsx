@@ -6,7 +6,7 @@ import customParseFormat from "dayjs/plugin/customParseFormat";
 import dayjs from "dayjs";
 import { EditOutlined, PlusOutlined } from "@ant-design/icons";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Ledger, RevenueBankMatch, RevenueChannel, RevenueChannelCreate, RevenueRecord, Store } from "@fin-hub/shared-types";
+import type { Ledger, Page, RevenueBankMatch, RevenueChannel, RevenueChannelCreate, RevenueRecord, Store } from "@fin-hub/shared-types";
 import { AppShell } from "../components/AppShell";
 import { confirmLeaveIfNeeded, setConfirmLeaveMessage } from "../components/navigationGuard";
 import { MoneyDisplay } from "../components/MoneyDisplay";
@@ -447,14 +447,28 @@ export default function RevenuePage() {
       store_id: filters.store_id,
       ledger_period: period,
     });
+    async function loadComplete<T>(read: (query: string) => Promise<Page<T>>, query: string) {
+      const params = new URLSearchParams(query.replace(/^\?/, ""));
+      const items: T[] = [];
+      for (let page = 1; ; page++) {
+        params.set("page", String(page));
+        const result = await read(`?${params}`);
+        items.push(...result.items);
+        if (items.length >= result.total) return { ...result, items };
+        if (!result.items.length) throw new Error("收入数据分页不完整，请刷新重试");
+        if (requestId !== loadRequestIdRef.current) return { ...result, items };
+      }
+    }
     try {
       const [recordsRes, revenueMatchesRes] = await Promise.all([
-        apiClient.revenueRecords.list(buildFilterParams(filters)),
-        apiClient.matches.listRevenue(
+        loadComplete<RevenueRecord>(query => apiClient.revenueRecords.list(query), buildFilterParams(filters)),
+        loadComplete<RevenueBankMatch>(query => apiClient.matches.listRevenue(query),
           (() => {
             const params = new URLSearchParams({ page_size: "500" });
             const storeId = filters.store_id ?? queryStoreId;
             if (storeId) params.set("store_id", storeId);
+            params.set("revenue_start", dayjs(`${period}-01`).startOf("month").format("YYYY-MM-DD"));
+            params.set("revenue_end", dayjs(`${period}-01`).endOf("month").format("YYYY-MM-DD"));
             return `?${params.toString()}`;
           })(),
         ),
