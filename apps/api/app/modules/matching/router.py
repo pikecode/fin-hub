@@ -2178,9 +2178,15 @@ def preview_revenue_rules(payload: RevenueAutoPreview,
         # Never learn from a truncated history that could hide another channel.
         history_rows = history_rows if len(history_rows) <= 20000 else []
         evidence = channel_candidates(banks, [(bank, channel) for bank, channel, _ in history_rows])
+        learned_offsets = {}
         for bank, channel, end in history_rows:
             lag = (bank.occurred_at.date() - end).days
             if CHANNEL_FAMILIES.get(channel) == 'meituan_tail' and 0 < lag < 7:
+                offsets_by_channel[channel].add(lag)
+            if CHANNEL_FAMILIES.get(channel) == 'douyin' and 0 < lag < 7:
+                learned_offsets.setdefault((channel, lag), set()).add(end)
+        for (channel, lag), days in learned_offsets.items():
+            if len(days) >= 3:
                 offsets_by_channel[channel].add(lag)
     records = list(session.scalars(select(RevenueRecord).where(
         RevenueRecord.store_id == payload.store_id,
@@ -2211,7 +2217,9 @@ def preview_revenue_rules(payload: RevenueAutoPreview,
         "record_count": sum(r.channel == payload.channel for r in records),
         "available_record_count": sum(r.channel == payload.channel and r.id not in occupied and not r.is_bank_direct and r.net_amount > 0 for r in records),
         "scanned_bank_count": len(banks),
-        "channel_bank_count": len(eligible), "unidentified_bank_count": len(banks) - len(evidence)})
+        "channel_bank_count": len(eligible),
+        "unrecommended_channel_bank_count": len(eligible - {p['bank_transaction_id'] for p in result['proposals']} - set(result['ambiguous_bank_ids'])),
+        "unidentified_bank_count": len(banks) - len(evidence)})
 
 
 class RevenueAutoConfirm(RevenueAutoPreview):

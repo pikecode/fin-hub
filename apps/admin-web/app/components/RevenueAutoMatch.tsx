@@ -16,6 +16,7 @@ interface Proposal {
 interface Preview {
   proposals: Proposal[]; ambiguous_bank_ids: string[]; scanned_bank_count: number;
   channel_bank_count: number; unidentified_bank_count: number; record_count: number; available_record_count: number;
+  unrecommended_channel_bank_count?: number;
 }
 const supported = new Set(["抖音团购", "扫码收款", "美团团购", "美团点评买单", "一键买单（尾款）"]);
 
@@ -49,7 +50,7 @@ export function RevenueAutoMatch({ storeId, channels, onConfirmed }: { storeId: 
         setRows(result.proposals); setSelected(result.proposals.map(p => p.bank_transaction_id));
         setSnapshot(scope); key.current = crypto.randomUUID();
         setWarning(result.record_count === 0 ? "当前门店在所选营业日期没有该渠道的营业收入记录，无法推荐；请选择实际有收入记录的渠道或日期。" :
-          `该渠道营业收入 ${result.record_count} 条，可核对正数收入 ${result.available_record_count} 条。已检索 ${result.scanned_bank_count} 笔未匹配收入流水，渠道候选 ${result.channel_bank_count} 笔，推荐 ${result.proposals.length} 组。${result.ambiguous_bank_ids.length} 笔存在匹配冲突，${result.unidentified_bank_count} 笔无法确认渠道，留待人工核对。`);
+          `该渠道营业收入 ${result.record_count} 条，可核对正数收入 ${result.available_record_count} 条。已检索 ${result.scanned_bank_count} 笔未匹配收入流水，渠道候选 ${result.channel_bank_count} 笔，推荐 ${result.proposals.length} 组，可先勾选确认。该渠道 ${result.ambiguous_bank_ids.length} 笔匹配冲突、${result.unrecommended_channel_bank_count ?? 0} 笔金额或日期未形成唯一方案，留待人工核对。另有 ${result.unidentified_bank_count} 笔未匹配流水无法识别渠道（全部渠道合计），不阻止已推荐方案确认。`);
       } catch (e) {
         if (id === request.current) setError(e instanceof Error ? e.message : "自动推荐失败，请重试");
       } finally { if (id === request.current) setPreviewing(false); }

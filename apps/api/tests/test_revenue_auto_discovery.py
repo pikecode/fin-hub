@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import func, select
 
 from app.models import BankTransaction, Ledger, RevenueBankMatch, RevenueChannel, RevenueRecord
@@ -35,6 +36,60 @@ def preview(client, payload):
     result = client.post('/api/matches/revenue/auto-preview', json=payload)
     assert result.status_code == 200, result.text
     return result.json()['data']
+
+
+@pytest.mark.parametrize('history_days', [2, 3])
+def test_learned_five_day_douyin_keeps_good_rows_despite_three_unknown_banks(client, session, history_days):
+    store = setup(client, session)
+    for day in range(1, history_days + 1):
+        old = bank(session, store, f'h{day}', day+5, '50')
+        session.flush()
+        session.add(RevenueBankMatch(bank_transaction_id=old.id, channel='抖音团购',
+            revenue_start_date=date(2026,10,day), revenue_end_date=date(2026,10,day),
+            amount=50, status='confirmed'))
+    income(session, store, 'good', 10, '123')
+    income(session, store, 'bad', 11, '456')
+    bank(session, store, 'good-bank', 15, '123')
+    bank(session, store, 'bad-bank', 16, '455.99')
+    for index in range(3):
+        bank(session, store, f'unknown{index}', 15, '321', summary='普通转账', name='未知账户')
+    session.commit()
+    scope = body(store, start='2026-10-10', end='2026-10-11')
+    result = preview(client, scope)
+    if history_days < 3:
+        assert result['proposals'] == []
+        return
+    assert [p['bank_transaction_id'] for p in result['proposals']] == ['good-bank']
+    assert result['unidentified_bank_count'] == 3
+    assert result['unrecommended_channel_bank_count'] == 1
+    saved = client.post('/api/matches/revenue/auto-confirm', json={**scope,
+        'proposals':result['proposals'], 'request_key':'partial-safe-batch'})
+    assert saved.status_code == 200, saved.text
+    assert len(saved.json()['data']['match_ids']) == 1
+
+
+def test_scan_descriptor_survives_provider_account_rotation_only_with_confirmed_history(client, session):
+    store = setup(client, session)
+    for day in (1, 2, 3):
+        old = bank(session, store, f'old{day}', day+1, '50',
+            name='北京钱袋宝支付技术有限公司', account='old', summary='自动提现+2026-10-01 06:30:00')
+        session.flush()
+        session.add(RevenueBankMatch(bank_transaction_id=old.id, channel='扫码收款',
+            revenue_start_date=date(2026,10,day), revenue_end_date=date(2026,10,day), amount=50,status='confirmed'))
+    income(session, store, 'scan', 10, '123', channel='扫码收款')
+    bank(session, store, 'rotated', 11, '123', name='北京钱袋宝支付技术有限公司备付',
+        account='new', summary='自动提现+2026-10-11 063000')
+    session.commit()
+    scope=body(store, channel='扫码收款', start='2026-10-10', end='2026-10-10')
+    assert [p['bank_transaction_id'] for p in preview(client,scope)['proposals']] == ['rotated']
+    # A different confirmed channel for the same descriptor removes the fallback.
+    conflicting = bank(session, store, 'conflicting', 5, '80',name='北京钱袋宝支付技术有限公司',
+        account='third',summary='自动提现+2026-10-05 06:30:00')
+    session.flush()
+    session.add(RevenueBankMatch(bank_transaction_id=conflicting.id,channel='美团团购',
+        revenue_start_date=date(2026,10,2),revenue_end_date=date(2026,10,2),amount=80,status='confirmed'))
+    session.commit()
+    assert preview(client,scope)['proposals'] == []
 
 
 def test_auto_discovers_all_banks_and_confirms_together_without_bank_ids(client, session):
