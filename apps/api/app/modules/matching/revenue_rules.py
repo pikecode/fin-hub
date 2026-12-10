@@ -59,9 +59,21 @@ def channel_candidates(banks, history):
     """Shared Qian Dai Bao accounts require cross-channel amount/date validation."""
     strict = channel_evidence(banks, history)
     accounts = defaultdict(set)
+    descriptors = defaultdict(set)
+    descriptor_days = defaultdict(set)
+    def descriptor(bank):
+        name = normalized(bank.counterparty_name)
+        summary = normalized(bank.summary)
+        if '钱袋宝' not in name or not summary.startswith('自动提现'):
+            return None
+        return (bank.store_id, name.removesuffix('备付'), '自动提现')
     for bank, channel in history:
         if '钱袋宝' in normalized(bank.counterparty_name) and normalized(bank.counterparty_account):
             accounts[(bank.store_id, normalized(bank.counterparty_account))].add(CHANNEL_FAMILIES.get(channel, 'other:' + channel))
+        key = descriptor(bank)
+        if key:
+            descriptors[key].add(CHANNEL_FAMILIES.get(channel, 'other:' + channel))
+            descriptor_days[key].add(bank.occurred_at.date())
     result = {bid: ({family}, reason) for bid, (family, reason) in strict.items()}
     for bank in banks:
         if '钱袋宝' not in normalized(bank.counterparty_name):
@@ -71,9 +83,16 @@ def channel_candidates(banks, history):
         if any(word in text for word in ('抖音', '扫码', '美团团购', '美团买单', '点评买单', '一键买单')):
             continue
         prior = accounts.get((bank.store_id, normalized(bank.counterparty_account)), set())
+        key = descriptor(bank)
+        # Provider settlement accounts can rotate. Require independent same-store
+        # confirmed days and an exclusive descriptor, then still validate every
+        # amount/date across the shared-provider channels in recommend().
+        descriptor_scan = key and descriptors[key] == {'scan'} and len(descriptor_days[key]) >= 3
+        if descriptor_scan:
+            prior = prior | {'scan'}
         if prior:
             if prior <= {'scan', 'meituan_group', 'meituan_tail'}:
-                result[bank.id] = (prior, '同店钱袋宝账户历史候选，跨渠道金额及日期唯一校验')
+                result[bank.id] = (prior, '同店自动提现至少3日已确认扫码历史，跨渠道金额及日期唯一校验' if descriptor_scan else '同店钱袋宝账户历史候选，跨渠道金额及日期唯一校验')
             else:
                 result.pop(bank.id, None)
     return result
