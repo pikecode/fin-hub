@@ -967,7 +967,8 @@ def apply_revenue_match_batch(payload, operator, session, current_user, *, commi
         else:
             session.flush()
     except IntegrityError as exc:
-        session.rollback()
+        if commit:
+            session.rollback()
         raise HTTPException(status_code=409, detail="Revenue bank match already exists") from exc
 
     for match in matches:
@@ -2227,7 +2228,7 @@ def confirm_revenue_rules(payload: RevenueAutoConfirm,
         matches = [session.get(RevenueBankMatch, mid) for mid in metadata["match_ids"]]
         if any(not match or match.status != "confirmed" for match in matches):
             raise HTTPException(409, "原确认结果已被修改或解除，请重新预览")
-        return ApiEnvelope(data={"match_ids": metadata["match_ids"], "replayed": True})
+        return ApiEnvelope(data={"match_ids": metadata["match_ids"], "skipped": metadata.get("skipped", []), "confirmed_bank_ids": metadata.get("confirmed_bank_ids") or sorted({match.bank_transaction_id for match in matches}), "replayed": True})
     for proposal in payload.proposals:
         ids = proposal.get("revenue_record_ids")
         if not isinstance(proposal.get("bank_transaction_id"), str) or not isinstance(ids, list) or not ids or any(not isinstance(rid, str) for rid in ids):
@@ -2246,24 +2247,46 @@ def confirm_revenue_rules(payload: RevenueAutoConfirm,
         raise HTTPException(422, "不能重复选择同一银行流水")
     financial_fields = ("bank_transaction_id", "revenue_record_ids", "channel", "amount",
                         "revenue_dates", "bank_date", "revenue_total", "revenue_details")
-    if any(not (current := available.get(p.get("bank_transaction_id"))) or any(
-        current.get(key) != p.get(key) for key in financial_fields) for p in selected):
-        raise HTTPException(409, "预览数据已变化、被占用或存在冲突，请重新生成方案")
-    match_ids = []
+    skipped, valid = [], []
+    for proposal in selected:
+        current = available.get(proposal['bank_transaction_id'])
+        if not current or any(current.get(key) != proposal.get(key) for key in financial_fields):
+            skipped.append({'bank_transaction_id': proposal['bank_transaction_id'],
+                'revenue_dates': proposal.get('revenue_dates', []), 'amount': proposal.get('amount'),
+                'reason': '方案已变化、金额日期不符、被占用或有冲突，请重新推荐或人工核对'})
+        else:
+            valid.append(current)
+    match_ids, confirmed_bank_ids = [], []
     try:
-        for proposal in sorted(selected, key=lambda p: p["bank_transaction_id"]):
-            result = apply_revenue_match_batch(RevenueMatchBatchCreate(
-                bank_transaction_id=proposal["bank_transaction_id"],
-                revenue_record_ids=proposal["revenue_record_ids"], amount=proposal["amount"],
-                accounting_period=min(proposal["revenue_dates"])[:7],
-                confidence=Decimal("100"), reason="收入规则预览经财务确认"),
-                "admin", session, current_user, commit=False)
-            match_ids.extend(match.id for match in result.data)
-        write_audit_log(session, actor=audit_actor(current_user), action="revenue.auto_confirm",
-            resource_type="revenue_auto_batch", resource_id=payload.request_key,
-            summary="确认收入规则批次", metadata={"fingerprint": fingerprint,"match_ids":match_ids})
+        for proposal in sorted(valid, key=lambda p: p['bank_transaction_id']):
+            try:
+                # Roll back just this bank group on a business validation error.
+                # Unexpected/server/permission errors still abort the transaction.
+                with session.begin_nested():
+                    result = apply_revenue_match_batch(RevenueMatchBatchCreate(
+                        bank_transaction_id=proposal['bank_transaction_id'],
+                        revenue_record_ids=proposal['revenue_record_ids'], amount=proposal['amount'],
+                        accounting_period=min(proposal['revenue_dates'])[:7],
+                        confidence=Decimal('100'), reason='收入规则预览经财务确认'),
+                        'admin', session, current_user, commit=False)
+                    ids = [match.id for match in result.data]
+                match_ids.extend(ids)
+                confirmed_bank_ids.append(proposal['bank_transaction_id'])
+            except HTTPException as error:
+                if error.status_code not in (404, 409, 422):
+                    raise
+                skipped.append({'bank_transaction_id': proposal['bank_transaction_id'],
+                    'revenue_dates': proposal['revenue_dates'], 'amount': proposal['amount'],
+                    'reason': {'Ledger is closed': '到账流水所属账期已封账，请核对账期后再处理'}.get(str(error.detail), str(error.detail))})
+        if not match_ids:
+            raise HTTPException(409, {'message': '本次方案均未通过校验，请重新推荐；没有保存匹配', 'skipped': skipped})
+        write_audit_log(session, actor=audit_actor(current_user), action='revenue.auto_confirm',
+            resource_type='revenue_auto_batch', resource_id=payload.request_key,
+            summary='确认收入规则批次', metadata={'fingerprint': fingerprint, 'match_ids': match_ids,
+                'confirmed_bank_ids': confirmed_bank_ids, 'skipped': skipped})
         session.commit()
     except Exception:
         session.rollback()
         raise
-    return ApiEnvelope(data={"match_ids":match_ids,"replayed":False})
+    return ApiEnvelope(data={'match_ids': match_ids, 'confirmed_bank_ids': confirmed_bank_ids,
+        'skipped': skipped, 'replayed': False})

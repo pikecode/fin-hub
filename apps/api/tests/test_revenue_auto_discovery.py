@@ -196,6 +196,31 @@ def test_changed_amount_is_still_rejected_on_confirmation(client,session):
     assert session.scalar(select(func.count()).select_from(RevenueBankMatch))==0
 
 
+def test_missing_last_bank_lists_income_and_does_not_block_other_29(client,session):
+    store=setup(client,session)
+    session.add(Ledger(store_id=store,period='2026-11',status='open'))
+    for day in range(1,31):
+        amount=Decimal('1109.75') if day==30 else Decimal(100+day)
+        session.add(RevenueRecord(id=f'nov{day}',store_id=store,ledger_period='2026-11',
+            revenue_date=date(2026,11,day),channel='扫码收款',gross_amount=amount,net_amount=amount))
+        if day<30:
+            bank(session,store,f'deposit{day}',day+1,str(amount),month=11,name='',summary='')
+    session.commit()
+    scope=body(store,'扫码收款','2026-11-01','2026-11-30')
+    result=preview(client,scope)
+    assert len(result['proposals'])==29
+    assert len(result['review_items'])==1
+    review=result['review_items'][0]
+    assert review['revenue_date']=='2026-11-30' and review['amount']=='1109.75'
+    assert review['code']=='missing_bank'
+    assert review['expected_bank_from']=='2026-12-01' and review['expected_bank_to']=='2026-12-06'
+    saved=client.post('/api/matches/revenue/auto-confirm',json={**scope,
+        'proposals':result['proposals'],'request_key':'confirm-29-leave-one'})
+    assert saved.status_code==200,saved.text
+    assert len(saved.json()['data']['confirmed_bank_ids'])==29
+    assert preview(client,scope)['review_items'][0]['revenue_record_id']=='nov30'
+
+
 def test_pending_match_is_excluded_even_when_bank_matched_total_is_zero(client, session):
     store=setup(client,session)
     income(session,store,'r',1,'100')

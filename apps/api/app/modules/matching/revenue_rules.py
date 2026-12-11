@@ -18,6 +18,7 @@ def recommend(records, banks, channel, *, occupied_record_ids=(), occupied_bank_
     """Recommend independent, unique amount/date groups across channels."""
     all_rows, conflicts = [], set()
     selected_conflicts = set()
+    selected_record_conflicts = set()
     for candidate_channel in RULES:
         eligible = {bank.id for bank in banks}
         found = propose(records, banks, candidate_channel, bank_ids=eligible,
@@ -26,11 +27,41 @@ def recommend(records, banks, channel, *, occupied_record_ids=(), occupied_bank_
         all_rows.extend(found['proposals']); conflicts.update(found['ambiguous_bank_ids'])
         if candidate_channel == channel:
             selected_conflicts.update(found['ambiguous_bank_ids'])
+            selected_record_conflicts.update(found['ambiguous_record_ids'])
     counts = Counter(p['bank_transaction_id'] for p in all_rows)
     conflicts.update(bid for bid, count in counts.items() if count > 1)
     selected = [p for p in all_rows if p['channel'] == channel]
     selected_conflicts.update(p['bank_transaction_id'] for p in selected if p['bank_transaction_id'] in conflicts)
-    return {'proposals': [p for p in selected if p['bank_transaction_id'] not in conflicts],
+    for p in selected:
+        if p['bank_transaction_id'] in conflicts:
+            selected_record_conflicts.update(p['revenue_record_ids'])
+    safe = [p for p in selected if p['bank_transaction_id'] not in conflicts]
+    covered = {rid for p in safe for rid in p['revenue_record_ids']}
+    occupied = set(occupied_record_ids)
+    daily_counts = Counter((r.store_id, r.revenue_date) for r in records if r.channel == channel)
+    used_banks = set(occupied_bank_ids)
+    usable_banks = [b for b in banks if b.id not in used_banks and b.direction == 'income'
+        and not b.is_archived and not b.special_type and not b.direct_posting_type
+        and Decimal(b.matched_amount or 0) == 0 and getattr(b, 'payment_status', 'paid') == 'paid']
+    review = []
+    for r in sorted(records, key=lambda r: (r.revenue_date, r.id)):
+        if r.channel != channel or r.id in occupied or r.id in covered or r.is_bank_direct or Decimal(r.net_amount) <= 0:
+            continue
+        start, end = r.revenue_date + timedelta(days=1), r.revenue_date + timedelta(days=6)
+        window = [b for b in usable_banks if b.store_id == r.store_id and start <= b.occurred_at.date() <= end]
+        if daily_counts[(r.store_id, r.revenue_date)] > 1:
+            code, reason = 'duplicate_income', '同一天同渠道存在多条营业收入，需核对重复记录'
+        elif r.id in selected_record_conflicts:
+            code, reason = 'ambiguous', '同金额对应多笔流水、多个日期或渠道，无法唯一确定'
+        elif not window:
+            code, reason = 'missing_bank', '预计到账日期范围内没有可用未匹配收入流水'
+        else:
+            code, reason = 'no_exact_match', '未找到金额完全一致且日期符合规则的独立或合并方案'
+        review.append({'revenue_record_id': r.id, 'revenue_date': r.revenue_date.isoformat(),
+            'channel': channel, 'amount': f'{Decimal(r.net_amount):.2f}', 'code': code, 'reason': reason,
+            'expected_bank_from': start.isoformat(), 'expected_bank_to': end.isoformat(),
+            'suggestion': '核对流水是否完整导入、实收金额及营业日期；补齐后重新推荐，或在工作台人工关联'})
+    return {'proposals': safe, 'review_items': review,
         'ambiguous_bank_ids': sorted(selected_conflicts), 'reason': None}
 
 
@@ -55,6 +86,7 @@ def propose(records, banks, channel, *, bank_ids=None, occupied_record_ids=(), o
     for record in available:
         by_day[(record.store_id, record.revenue_date)].append(record)
     candidates, ambiguous, record_counts = [], set(), Counter()
+    involved_by_bank = {}
     for bank in sorted(banks, key=lambda b: b.id):
         if bank.id not in bank_ids or bank.id in occupied_banks or bank.direction != "income":
             continue
@@ -93,6 +125,7 @@ def propose(records, banks, channel, *, bank_ids=None, occupied_record_ids=(), o
                         seen.add(cash_ids); count += 1; chosen = group
                     involved.update(possible_ids)
         record_counts.update(involved)
+        involved_by_bank[bank.id] = involved
         if count > 1:
             ambiguous.add(bank.id)
         elif count == 1:
@@ -109,4 +142,5 @@ def propose(records, banks, channel, *, bank_ids=None, occupied_record_ids=(), o
             ambiguous.add(row["bank_transaction_id"])
         else:
             safe.append(row)
-    return {"proposals": safe, "ambiguous_bank_ids": sorted(ambiguous), "reason": None}
+    return {"proposals": safe, "ambiguous_bank_ids": sorted(ambiguous),
+        "ambiguous_record_ids": sorted({rid for bid in ambiguous for rid in involved_by_bank.get(bid, ())}), "reason": None}
