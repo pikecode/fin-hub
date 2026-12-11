@@ -3,7 +3,7 @@ from decimal import Decimal
 from types import SimpleNamespace as Row
 
 import pytest
-from app.modules.matching.revenue_rules import propose, channel_evidence
+from app.modules.matching.revenue_rules import propose, recommend
 
 
 def revenue(id="r", day=1, amount="100", channel="抖音团购", store="s"):
@@ -14,8 +14,8 @@ def bank(id="b", day=2, amount="100", store="s"):
     return Row(id=id, occurred_at=datetime(2026, 10, day), amount=Decimal(amount), store_id=store, direction="income", is_archived=False, special_type=None, direct_posting_type=None, matched_amount=0)
 
 
-def test_channel_scope_is_required():
-    assert not propose([revenue()], [bank()], "抖音团购")["proposals"]
+def test_counterparty_scope_is_not_required():
+    assert propose([revenue()], [bank()], "抖音团购")["proposals"]
 
 
 @pytest.mark.parametrize("day,amount,store,expected", [(2,"100","s",1),(3,"100","s",1),(8,"100","s",0),(2,"100.01","s",0),(2,"100","other",0),(1,"100","s",0)])
@@ -40,20 +40,21 @@ def test_conflicting_income_records_are_not_picked_arbitrarily():
     assert not result["proposals"]
 
 
-def test_channel_identity_requires_descriptive_evidence_or_unambiguous_history():
-    candidate=bank()
-    candidate.counterparty_name='北京钱袋宝支付技术有限公司'
-    candidate.counterparty_account='masked123'
-    candidate.summary='银联入账'
-    assert not channel_evidence([candidate], [])
-    assert channel_evidence([candidate], [(candidate,'扫码收款')])['b'][0]=='scan'
-    assert not channel_evidence([candidate], [(candidate,'扫码收款'),(candidate,'美团团购')])
-    candidate.summary='抖音生活服务商家提现'
-    assert channel_evidence([candidate], [])['b'][0]=='douyin'
-    assert not channel_evidence([candidate], [(candidate,'扫码收款')])
-    candidate.summary='银联入账'
-    other=Row(**{**vars(candidate),'store_id':'another-store','id':'old'})
-    assert not channel_evidence([candidate], [(other,'扫码收款')])
+@pytest.mark.parametrize('day', [2, 3, 4, 5, 6, 7])
+def test_single_day_allows_one_to_six_days_without_identity_or_history(day):
+    candidate = bank(day=day)
+    candidate.counterparty_name = '任意户名'
+    candidate.counterparty_account = None
+    candidate.summary = '其他平台摘要'
+    assert recommend([revenue()], [candidate], '抖音团购')['proposals']
+
+
+def test_conflict_only_removes_connected_groups():
+    rows = [revenue('ambiguous', 1, '100'), revenue('safe', 2, '321')]
+    banks = [bank('a', 3, '100'), bank('b', 4, '100'), bank('safe-bank', 5, '321')]
+    result = recommend(rows, banks, '抖音团购')
+    assert [p['bank_transaction_id'] for p in result['proposals']] == ['safe-bank']
+    assert result['ambiguous_bank_ids'] == ['a', 'b']
 
 
 def test_ambiguous_two_day_group_also_blocks_overlapping_single_day_candidate():

@@ -50,7 +50,7 @@ export function RevenueAutoMatch({ storeId, channels, onConfirmed }: { storeId: 
         setRows(result.proposals); setSelected(result.proposals.map(p => p.bank_transaction_id));
         setSnapshot(scope); key.current = crypto.randomUUID();
         setWarning(result.record_count === 0 ? "当前门店在所选营业日期没有该渠道的营业收入记录，无法推荐；请选择实际有收入记录的渠道或日期。" :
-          `该渠道营业收入 ${result.record_count} 条，可核对正数收入 ${result.available_record_count} 条。已检索 ${result.scanned_bank_count} 笔未匹配收入流水，渠道候选 ${result.channel_bank_count} 笔，推荐 ${result.proposals.length} 组，可先勾选确认。该渠道 ${result.ambiguous_bank_ids.length} 笔匹配冲突、${result.unrecommended_channel_bank_count ?? 0} 笔金额或日期未形成唯一方案，留待人工核对。另有 ${result.unidentified_bank_count} 笔未匹配流水无法识别渠道（全部渠道合计），不阻止已推荐方案确认。`);
+          `该渠道营业收入 ${result.record_count} 条，可核对正数收入 ${result.available_record_count} 条。已检索 ${result.scanned_bank_count} 笔本店未匹配收入流水（含其他渠道），按金额和日期推荐 ${result.proposals.length} 组，可先勾选确认。${result.ambiguous_bank_ids.length} 笔存在匹配冲突，另有 ${result.unrecommended_channel_bank_count ?? 0} 笔未形成该渠道的唯一方案，留待人工核对或选择其他渠道；不影响已推荐方案确认。`);
       } catch (e) {
         if (id === request.current) setError(e instanceof Error ? e.message : "自动推荐失败，请重试");
       } finally { if (id === request.current) setPreviewing(false); }
@@ -75,7 +75,7 @@ export function RevenueAutoMatch({ storeId, channels, onConfirmed }: { storeId: 
       onCancel={() => !confirming && setOpen(false)} onOk={() => void confirm()} okText={`确认匹配 ${selected.length} 笔流水`}
       confirmLoading={confirming} okButtonProps={{ disabled: confirming || previewing || !snapshot || !selected.length }}>
       <Alert type="info" showIcon message="选择收入渠道和营业日期范围后，自动查找符合规则的未匹配银行流水，并推荐对应营业收入。建议默认全选，核对后一次确认。"
-        description="美团及尾款支持连续最多15天收入合并；到账间隔按最后营业日计算且小于7天，金额须完全一致。共用账户跨渠道核对，有冲突不推荐。" />
+        description="到账日期须在营业日后1—6天；美团及尾款支持连续最多15个营业日合并，间隔按最后营业日计算。金额必须完全一致，账号、户名和摘要仅供展示；跨渠道或同金额存在多个方案时仅保留确定部分供确认。" />
       <Space wrap style={{ marginTop: 16, marginBottom: 16 }}>
         <Select placeholder="收入渠道" value={channel} disabled={confirming} style={{ width: 190 }}
           options={channels.filter(c => c.status === "active" && supported.has(c.name)).map(c => ({ value: c.name, label: c.name }))}
