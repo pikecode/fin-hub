@@ -4,7 +4,7 @@ from types import SimpleNamespace as Row
 
 import pytest
 
-from app.modules.matching.revenue_rules import propose, recommend, channel_candidates
+from app.modules.matching.revenue_rules import propose, recommend
 
 
 def income(day, amount='10', channel='美团团购', rid=None):
@@ -60,16 +60,10 @@ def test_end_lag_must_still_be_less_than_seven():
         propose([income(1)],[bank(8,'10')],'美团团购',bank_ids={'b'},settlement_offsets={7})
 
 
-def test_shared_provider_checks_all_channels_before_recommending():
-    b=bank(5,'100','门店名称')
-    history=[(bank(2,'10','自动提现','old1'),'扫码收款'),(bank(3,'20','美团团购','old2'),'美团团购')]
-    evidence=channel_candidates([b],history)
-    assert evidence['b'][0]=={'scan','meituan_group'}
+def test_all_channels_checked_even_with_no_identity_or_history():
+    b=bank(5,'100','任意摘要')
     scan=income(4,'100','扫码收款')
-    assert recommend([scan],[b],'扫码收款',evidence)['proposals']
+    assert recommend([scan],[b],'扫码收款')['proposals']
     group=income(2,'100')
-    assert not recommend([scan,group],[b],'扫码收款',evidence)['proposals']
-    assert recommend([scan,group],[b],'美团团购',evidence)['ambiguous_bank_ids']==['b']
-    assert not channel_candidates([b],[])
-    foreign=bank(2,'10','自动提现','foreign');foreign.store_id='else'
-    assert not channel_candidates([b],[(foreign,'扫码收款')])
+    assert not recommend([scan,group],[b],'扫码收款')['proposals']
+    assert recommend([scan,group],[b],'美团团购')['ambiguous_bank_ids']==['b']

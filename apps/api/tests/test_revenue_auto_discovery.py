@@ -39,7 +39,7 @@ def preview(client, payload):
 
 
 @pytest.mark.parametrize('history_days', [2, 3])
-def test_learned_five_day_douyin_keeps_good_rows_despite_three_unknown_banks(client, session, history_days):
+def test_five_day_douyin_needs_no_history_and_keeps_good_rows_despite_unmatched_banks(client, session, history_days):
     store = setup(client, session)
     for day in range(1, history_days + 1):
         old = bank(session, store, f'h{day}', day+5, '50')
@@ -56,19 +56,16 @@ def test_learned_five_day_douyin_keeps_good_rows_despite_three_unknown_banks(cli
     session.commit()
     scope = body(store, start='2026-10-10', end='2026-10-11')
     result = preview(client, scope)
-    if history_days < 3:
-        assert result['proposals'] == []
-        return
     assert [p['bank_transaction_id'] for p in result['proposals']] == ['good-bank']
-    assert result['unidentified_bank_count'] == 3
-    assert result['unrecommended_channel_bank_count'] == 1
+    assert result['unidentified_bank_count'] == 0
+    assert result['unrecommended_channel_bank_count'] == 4
     saved = client.post('/api/matches/revenue/auto-confirm', json={**scope,
         'proposals':result['proposals'], 'request_key':'partial-safe-batch'})
     assert saved.status_code == 200, saved.text
     assert len(saved.json()['data']['match_ids']) == 1
 
 
-def test_scan_descriptor_survives_provider_account_rotation_only_with_confirmed_history(client, session):
+def test_scan_still_matches_after_account_or_historical_descriptor_changes(client, session):
     store = setup(client, session)
     for day in (1, 2, 3):
         old = bank(session, store, f'old{day}', day+1, '50',
@@ -82,22 +79,22 @@ def test_scan_descriptor_survives_provider_account_rotation_only_with_confirmed_
     session.commit()
     scope=body(store, channel='扫码收款', start='2026-10-10', end='2026-10-10')
     assert [p['bank_transaction_id'] for p in preview(client,scope)['proposals']] == ['rotated']
-    # A different confirmed channel for the same descriptor removes the fallback.
+    # Identity/history changes do not affect the unique amount/date proposal.
     conflicting = bank(session, store, 'conflicting', 5, '80',name='北京钱袋宝支付技术有限公司',
         account='third',summary='自动提现+2026-10-05 06:30:00')
     session.flush()
     session.add(RevenueBankMatch(bank_transaction_id=conflicting.id,channel='美团团购',
         revenue_start_date=date(2026,10,2),revenue_end_date=date(2026,10,2),amount=80,status='confirmed'))
     session.commit()
-    assert preview(client,scope)['proposals'] == []
+    assert [p['bank_transaction_id'] for p in preview(client,scope)['proposals']] == ['rotated']
 
 
 def test_auto_discovers_all_banks_and_confirms_together_without_bank_ids(client, session):
     store = setup(client, session)
     income(session, store, 'r1', 1, '100'); income(session, store, 'r2', 2, '200')
     bank(session, store, 'b1', 2, '100'); bank(session, store, 'b2', 3, '200')
-    bank(session, store, 'unrelated', 2, '100', summary='普通转账', name='其他户名')
-    bank(session, store, 'other-platform', 2, '100', summary='美团团购-门店ID123')
+    bank(session, store, 'unrelated', 2, '301', summary='普通转账', name='其他户名')
+    bank(session, store, 'other-platform', 2, '302', summary='美团团购-门店ID123')
     bank(session, store, 'unpaid', 2, '100', payment_status='unpaid')
     bank(session, store, 'archived', 2, '100', is_archived=True)
     bank(session, store, 'direct', 2, '100', direct_posting_type='other_income')
@@ -106,7 +103,7 @@ def test_auto_discovers_all_banks_and_confirms_together_without_bank_ids(client,
     session.commit()
     payload=body(store)
     result=preview(client,payload)
-    assert result['channel_scope']=='auto_detected'
+    assert result['channel_scope']=='amount_date'
     assert {p['bank_transaction_id'] for p in result['proposals']}=={'b1','b2'}
     assert result['proposals'][0]['counterparty_name']=='银联代付'
     assert session.scalar(select(func.count()).select_from(RevenueBankMatch))==0
@@ -118,7 +115,7 @@ def test_auto_discovers_all_banks_and_confirms_together_without_bank_ids(client,
     assert not preview(client,payload)['proposals']
 
 
-def test_history_is_store_scoped_and_ambiguous_identity_stays_manual(client, session):
+def test_cross_channel_amount_conflict_stays_manual_regardless_history(client, session):
     store=setup(client,session)
     income(session,store,'r',4,'100','扫码收款')
     bank(session,store,'candidate',5,'100',name='北京钱袋宝支付技术有限公司',account='masked123',summary='自动提现+2026-10')
@@ -130,7 +127,7 @@ def test_history_is_store_scoped_and_ambiguous_identity_stays_manual(client, ses
     payload=body(store,'扫码收款',end='2026-10-04')
     result=preview(client,payload)
     assert len(result['proposals'])==1
-    assert '同店钱袋宝账户历史候选' in result['proposals'][0]['channel_reason']
+    assert '账号户名摘要仅供核对' in result['proposals'][0]['channel_reason']
     old2=bank(session,store,'old2',3,'60',month=9,name=old.counterparty_name,account=old.counterparty_account,summary=old.summary,matched_amount=60)
     session.flush()
     session.add(RevenueBankMatch(bank_transaction_id=old2.id,channel='美团团购',revenue_start_date=date(2026,9,2),revenue_end_date=date(2026,9,2),amount=60,status='confirmed'))
@@ -140,7 +137,7 @@ def test_history_is_store_scoped_and_ambiguous_identity_stays_manual(client, ses
     assert not preview(client,payload)['proposals']
 
 
-def test_cross_month_discovery_and_stale_identity_revalidated(client, session):
+def test_cross_month_discovery_ignores_identity_changes_on_confirm(client, session):
     store=setup(client,session)
     income(session,store,'r',31,'100')
     candidate=bank(session,store,'b',1,'100',month=11)
@@ -151,8 +148,8 @@ def test_cross_month_discovery_and_stale_identity_revalidated(client, session):
     candidate.summary='美团团购'
     session.commit()
     saved=client.post('/api/matches/revenue/auto-confirm',json={**payload,'proposals':rows,'request_key':'stale-channel'})
-    assert saved.status_code==409,saved.text
-    assert session.scalar(select(func.count()).select_from(RevenueBankMatch))==0
+    assert saved.status_code==200,saved.text
+    assert session.scalar(select(func.count()).select_from(RevenueBankMatch))==1
 
 
 def test_duplicate_candidates_are_not_automatically_picked(client, session):
@@ -162,6 +159,41 @@ def test_duplicate_candidates_are_not_automatically_picked(client, session):
     session.commit()
     result=preview(client,body(store))
     assert not result['proposals'] and result['ambiguous_bank_ids']==['b1','b2']
+
+
+def test_ambiguous_pairs_do_not_block_independent_safe_batch_without_identity(client, session):
+    store=setup(client,session)
+    for rid,day,amount in [('r1',1,'100'),('r2',2,'200'),('manual',3,'300')]:
+        income(session,store,rid,day,amount)
+    for bid,day,amount in [('safe1',5,'100'),('safe2',6,'200'),('dup1',6,'300'),('dup2',7,'300')]:
+        bank(session,store,bid,day,amount,name='',account=None,summary='')
+    session.commit()
+    scope=body(store,end='2026-10-03')
+    result=preview(client,scope)
+    assert {p['bank_transaction_id'] for p in result['proposals']}=={'safe1','safe2'}
+    assert result['ambiguous_bank_ids']==['dup1','dup2']
+    saved=client.post('/api/matches/revenue/auto-confirm',json={**scope,
+        'proposals':result['proposals'],'request_key':'safe-groups-before-manual'})
+    assert saved.status_code==200,saved.text
+    assert len(saved.json()['data']['match_ids'])==2
+    assert session.get(BankTransaction,'dup1').matched_amount==0
+    assert session.get(BankTransaction,'dup2').matched_amount==0
+
+
+def test_changed_amount_is_still_rejected_on_confirmation(client,session):
+    store=setup(client,session)
+    income(session,store,'r',1,'100')
+    candidate=bank(session,store,'b',6,'100',name='',summary='')
+    session.commit()
+    scope=body(store,end='2026-10-01')
+    rows=preview(client,scope)['proposals']
+    assert len(rows)==1
+    candidate.amount=Decimal('100.01')
+    session.commit()
+    saved=client.post('/api/matches/revenue/auto-confirm',json={**scope,
+        'proposals':rows,'request_key':'changed-amount'})
+    assert saved.status_code==409
+    assert session.scalar(select(func.count()).select_from(RevenueBankMatch))==0
 
 
 def test_pending_match_is_excluded_even_when_bank_matched_total_is_zero(client, session):
