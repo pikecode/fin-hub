@@ -99,6 +99,7 @@ def canonical_expense_condition():
                func.split_part(line.source_document_id, ":", 1)).where(
             line.source == "dingtalk",
             line.source_document_id.contains(":"),
+            line.sync_conflict_status.is_distinct_from("source_removed"),
         )
     )
     return and_(
@@ -117,20 +118,21 @@ def canonical_expense_condition():
 
 def canonical_expense_items(expense_items: list[ExpenseItem]) -> list[ExpenseItem]:
     """Keep current lines and matched conflicts retained for financial review."""
+    # Removed lines must not suppress a replacement summary. Keep matched conflicts.
+    current = [item for item in expense_items if item.sync_conflict_status != "source_removed"]
     line_document_bases = {
-        item.source_document_id.split(":", 1)[0]
-        for item in expense_items
+        (item.store_id, item.expense_scope, item.source_document_id.split(":", 1)[0])
+        for item in current
         if item.source == "dingtalk" and item.source_document_id and ":" in item.source_document_id
     }
     return [
         item
-        for item in expense_items
-        if item.sync_conflict_status != "source_removed"
-        and not (
+        for item in current
+        if not (
             item.source == "dingtalk"
-            and item.source_document_id
+            and item.source_document_id is not None
             and ":" not in item.source_document_id
-            and item.source_document_id in line_document_bases
+            and (item.store_id, item.expense_scope, item.source_document_id) in line_document_bases
         )
     ]
 
@@ -145,7 +147,8 @@ def approval_expense_stats_map(
         return {}
     expense_rows = session.execute(
         select(ExpenseItem, ApprovalInstance.id)
-        .options(load_only(ExpenseItem.id, ExpenseItem.amount, ExpenseItem.category_l1,
+        .options(load_only(ExpenseItem.id, ExpenseItem.store_id, ExpenseItem.expense_scope,
+            ExpenseItem.amount, ExpenseItem.category_l1,
             ExpenseItem.category_l2, ExpenseItem.preopening_category_id,
             ExpenseItem.sync_conflict_status, ExpenseItem.source, ExpenseItem.source_document_id))
         .join(

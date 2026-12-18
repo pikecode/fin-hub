@@ -1444,11 +1444,6 @@ def list_reconciliation_candidates(
         )
 
     rows = session.execute(query.order_by(ExpenseItem.expense_date.desc(), ExpenseItem.created_at.desc())).all()
-    line_document_ids = {
-        expense.source_document_id.split(":", 1)[0]
-        for expense, _approval, _template in rows
-        if expense.source == "dingtalk" and expense.source_document_id and ":" in expense.source_document_id
-    }
     template_ids = {approval.template_id for _, approval, _ in rows if approval is not None}
     mappings_by_template: dict[str, list[TemplateFieldMapping]] = {}
     if template_ids:
@@ -1492,13 +1487,6 @@ def list_reconciliation_candidates(
             stats = approval_stats.get(approval.id, {})
             if approval.processing_status == "manual_matched" or Decimal(stats.get("remaining_match_amount", 0)) <= 0:
                 continue
-        if (
-            expense.source == "dingtalk"
-            and expense.source_document_id
-            and ":" not in expense.source_document_id
-            and expense.source_document_id in line_document_ids
-        ):
-            continue
         # An explicit approval lookup must remain searchable even when another
         # bank has an unconfirmed suggestion. This does not confirm that match.
         if expense.id in active_expense_ids and not approval_search:

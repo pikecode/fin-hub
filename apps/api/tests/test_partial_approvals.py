@@ -271,3 +271,34 @@ def test_matching_ignores_closed_bank_source_period_but_protects_accounting_mont
     target.status = "open"
     session.commit()
     match_bank(client, items[0], banks[0])
+
+
+def test_removed_lines_restore_summary_in_both_workspaces(client, session):
+    store, approval, items, _ = salary_fixture(client, session, lines=True)
+    template = session.get(ApprovalTemplate, approval.template_id)
+    template.allow_dual_reconciliation = True
+    template.is_preopening_expense = True
+    approval.expense_scope = "preopening"
+    for item, amount in zip(items, (420, 770), strict=True):
+        item.amount = amount
+        item.expense_scope = "preopening"
+        item.sync_conflict_status = item.parse_status = "source_removed"
+    summary = ExpenseItem(
+        store_id=store, ledger_period="2026-09", description="当前汇总", amount=420,
+        expense_scope="preopening", expense_date=items[0].expense_date,
+        source="dingtalk", source_document_id=approval.dingtalk_instance_id,
+        approval_instance_id=approval.id,
+    )
+    session.add(summary)
+    session.commit()
+
+    result = client.get("/api/matches/reconciliation/candidates", params={
+        "store_id": store, "approval_no": approval.approval_no, "approval_only": True,
+    }).json()["data"]
+    workspace = client.get(f"/api/preopening/stores/{store}").json()["data"]
+    assert [c["expense_item"]["id"] for c in result["candidates"]] == [summary.id]
+    assert [(a["id"], Decimal(a["amount"])) for a in workspace["approvals"]] == [(approval.id, 420)]
+    assert workspace["details"] == []
+    stats = approval_expense_stats_map(session, [approval.id])[approval.id]
+    assert stats["expense_item_count"] == 1
+    assert stats["remaining_match_amount"] == 420
