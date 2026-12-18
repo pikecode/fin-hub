@@ -2,6 +2,13 @@
 
 ## 2026-12-18
 
+### 审批失效明细过滤修复上线
+
+- 2026-12-18 22:56—22:59（Asia/Shanghai），耗时约 3 分钟。工作分支 `work/20261218-removed-lines-deploy-01`，修改前备份 `backup/20261218-removed-lines-deploy-01-before`（8343c75）。修复分支和前后备份已推送，发布记录随本批提交推送，未合并 main。
+- [修复说明](2026-12-18-审批单失效明细误隐藏汇总修复.md)。已部署 API `deploy-20261218-removed-lines`（8343c75），镜像包 SHA256 两端相同，管理端运行镜像检查通过。仅更新 API，未更新管理端或小程序，数据库版本保持 20261203_0051。
+- 切换时健康检查短暂 502，启动完成后重载 Nginx，首页、登录页、健康检查、未登录 401 复测通过。生产只读调用日常候选与筹建工作台，南京江宁万达店 202611021127000129212 两处均返回 420 元，统计 1 条待分类，已匹配 0 元。未操作真实匹配，未在浏览器登录验收。
+- 备份目录 `/opt/fin-hub/releases/deploy-20261218-removed-lines/`，含 env.before、images.before、database.before.dump（pg_restore 目录检查通过）及 api.tar。回退仅切回 API `deploy-20261218-accrual-review` 并复查服务，期间业务记录单独核验，不回滚数据库。
+
 ### 失效审批明细误隐藏有效汇总
 
 - 2026-12-18 22:33—22:35（Asia/Shanghai），约 2 分钟。工作分支 `work/20261218-removed-lines-01`，修改前备份 `backup/20261218-removed-lines-01-before`（68a8663）。
