@@ -36,12 +36,14 @@ def measure(session, function):
 def test_canonical_summary_filter_preserves_prefix_and_scope_semantics(client, session):
     from sqlalchemy import and_, exists, func, or_
     from sqlalchemy.orm import aliased
-    from app.modules.approvals.status import canonical_expense_condition
+    from app.modules.approvals.status import canonical_expense_condition, canonical_expense_items
 
     store, _, _, _ = salary_fixture(client, session, lines=True)
     for document, scope, conflict in [
         ("prefix", "operating", None),
         ("prefix:1", "operating", "source_removed"),
+        ("conflict", "operating", None),
+        ("conflict:1", "operating", "source_removed_after_matched"),
         ("prefix-long", "operating", None),
         ("prefix-long:1:2", "operating", None),
         ("other", "operating", None),
@@ -56,17 +58,20 @@ def test_canonical_summary_filter_preserves_prefix_and_scope_semantics(client, s
             amount=1, expense_date=date(2026, 9, 1)))
     session.commit()
     line = aliased(ExpenseItem)
-    old = and_(or_(ExpenseItem.sync_conflict_status.is_(None),
+    reference = and_(or_(ExpenseItem.sync_conflict_status.is_(None),
                    ExpenseItem.sync_conflict_status != "source_removed"),
         ~and_(ExpenseItem.source == "dingtalk", ExpenseItem.source_document_id.is_not(None),
             ~ExpenseItem.source_document_id.contains(":"), exists(select(line.id).where(
                 line.store_id == ExpenseItem.store_id,
                 line.expense_scope == ExpenseItem.expense_scope,
                 line.source == "dingtalk",
+                line.sync_conflict_status.is_distinct_from("source_removed"),
                 func.starts_with(line.source_document_id, ExpenseItem.source_document_id + ":")))))
-    expected = set(session.scalars(select(ExpenseItem.id).where(old)))
+    expected = set(session.scalars(select(ExpenseItem.id).where(reference)))
     actual = set(session.scalars(select(ExpenseItem.id).where(canonical_expense_condition())))
     assert actual == expected
+    rows = list(session.scalars(select(ExpenseItem)))
+    assert {item.id for item in canonical_expense_items(rows)} == expected
 
 
 @pytest.mark.parametrize("mode", ["legacy", "paid", "allocated"])
