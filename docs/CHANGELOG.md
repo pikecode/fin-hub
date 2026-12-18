@@ -8,14 +8,14 @@
 - 发布：API与管理端镜像`deploy-20261218-accrual-review`，源码`274825f`；使用`scripts/build-prod-images.sh`及仓库Dockerfile构建linux/amd64，镜像检查通过（管理端96.4MiB）。发布包191MiB，服务器SHA256与本地一致。逐项切换API、admin-web，没有全栈重启；小程序未涉及。
 - 备份与迁移：发布目录`/opt/fin-hub/releases/deploy-20261218-accrual-review/`保存发布前env（权限600）、API/管理端旧镜像清单、18MiB PostgreSQL自定义备份（权限600，`pg_restore --list`恢复目录354项）和镜像包。数据库版本发布前后均为`20261203_0051`，没有新增或执行迁移；Redis及数据库容器未重启。
 - 验证与状态：API、管理端新容器均running、重启0；API本机Host及公网健康接口均返回ok；登录页200，页面引用的20个Next.js静态资源全部200；新增审批金额核验路由出现在OpenAPI中，未登录只读访问返回401。部署API后首次经Nginx请求遇502，按流程reload Nginx后本机及公网检查通过。无生产写入、无真实财务确认；部署完成，业务验收待用户确认。
-- 回滚：将`/opt/fin-hub/.env.production`中API_IMAGE和ADMIN_WEB_IMAGE恢复为发布前`deploy-20261211-revenue-partial`，仅重建对应服务并reload Nginx；不恢复数据库备份、不回退业务数据。开发及方案提交、发布工作分支和备份分支的远程推送待本次操作完成后记录。
+- 回滚：将`/opt/fin-hub/.env.production`中API_IMAGE和ADMIN_WEB_IMAGE恢复为发布前`deploy-20261211-revenue-partial`，仅重建对应服务并reload Nginx；不恢复数据库备份、不回退业务数据。方案、实现、部署工作分支及全部对应前后备份分支均已推送远程，未合并main；部署记录提交`10d0f31`。
 - 分支：部署工作分支`work/20261218-accrual-review-deploy-01`，修改前备份`backup/20261218-accrual-review-deploy-01-before`（274825f）。
 
 ### 按审批金额人工确认计提核验（开发中）
 
 - 时间：2026-12-18 15:24—15:39（Asia/Shanghai），耗时约15分钟。用户确认采用简化方案：只允许按审批金额确认；付款差异原因和复核人/时间需在财务报表留痕。
 - 修改：开始在现有`audit_logs`记录核验快照，不新增表/迁移。API新增当前计提、审批和银行匹配状态指纹，待复核组按审批金额确认接口及留痕字段；计提管理增加确认弹窗；上月计提核验和HTML/PDF月报增加银行实付、付款差额、说明及复核人/时间展示。核验确认不更改财务入账数据。小程序不在本批范围。
-- 验证与状态：API模块Python编译通过，应用路由导入成功（36条路由），PC shared-types构建及TypeScript typecheck通过，Next.js生产构建通过，git diff --check通过。未运行自动化测试；功能已部署，业务验收待用户确认。
+- 验证与状态：API模块Python编译通过，应用路由导入成功（36条路由），PC shared-types构建及TypeScript typecheck通过，Next.js生产构建通过，git diff --check通过。未运行自动化测试；功能已部署并推送，业务验收待用户确认。
 - 分支与备份：work/20261218-accrual-review-impl-01，修改前备份backup/20261218-accrual-review-impl-01-before（3e586a1）；方案文档独立批次work/20261218-accrual-review-01已提交3e586a1并建立backup/20261218-accrual-review-01-after。代码批次回退前先保留当前版本，再逐项反向提交；无迁移，不恢复数据库。
 
 ### 计提与银行实付差异人工核验方案
