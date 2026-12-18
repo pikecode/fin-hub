@@ -21,7 +21,7 @@ export function AccrualFollowupPanel({ data, loading, error, onRefresh }: {
         {Object.entries(accrualFollowupLabels).map(([status, label]) => <Tag key={status} color={status === "matched" ? "green" : status === "unlinked" || status === "difference" ? "red" : "orange"}>{label} {data.items.filter(item => item.status === status).length}</Tag>)}
         <Select allowClear value={filter} onChange={setFilter} placeholder="全部核验状态" style={{ width: 190 }} options={Object.entries(accrualFollowupLabels).map(([value, label]) => ({ value, label }))} />
       </Space>
-      <Table<AccrualFollowup["items"][number]> rowKey="original_id" size="small" loading={loading} scroll={{ x: 1300 }}
+      <Table<AccrualFollowup["items"][number]> rowKey="original_id" size="small" loading={loading} scroll={{ x: 1550 }}
         dataSource={data.items.filter(item => !filter || item.status === filter)} pagination={{ pageSize: 10 }}
         locale={{ emptyText: data.items.length ? "没有符合筛选的计提" : `${data.period} 无原计提记录` }}
         columns={[
@@ -31,7 +31,8 @@ export function AccrualFollowupPanel({ data, loading, error, onRefresh }: {
           { title: "当前有效计提", dataIndex: "effective_amount", render: formatMoney, align: "right" },
           { title: "关联审批金额", render: (_, item) => item.actual_amount == null ? "待复核" : formatMoney(item.actual_amount), align: "right" },
           { title: "差额（计提－审批）", render: (_, item) => <Typography.Text type={item.difference != null && Number(item.difference) !== 0 ? "danger" : undefined} strong>{item.difference == null ? "待复核" : formatMoney(item.difference)}</Typography.Text>, align: "right" },
-          { title: "核验状态", width: 200, fixed: "right", render: (_, item) => <><Tag color={item.status === "matched" ? "green" : "orange"}>{accrualFollowupLabels[item.status]}</Tag>{item.reasons.map(reason => <div key={reason}>{reason}</div>)}</> },
+          { title: "银行实付 / 付款差额", render: (_, item) => item.bank_paid_amount == null ? "—" : <>{formatMoney(item.bank_paid_amount)} / <Typography.Text type={Number(item.payment_difference || 0) !== 0 ? "danger" : undefined}>{formatMoney(item.payment_difference || "0")}</Typography.Text></>, align: "right" },
+          { title: "核验状态与留痕", width: 300, fixed: "right", render: (_, item) => <><Tag color={item.status === "matched" ? "green" : item.status === "difference" ? "red" : "orange"}>{accrualFollowupLabels[item.status]}</Tag>{item.approval_amount_review ? <><Tag color={item.approval_amount_review.current ? "blue" : "default"}>{item.approval_amount_review.current ? "按审批金额已确认" : "历史确认已失效"}</Tag><div>{item.approval_amount_review.remark}</div><Typography.Text type="secondary">{item.approval_amount_review.actor} · {item.approval_amount_review.reviewed_at}</Typography.Text></> : null}{item.reasons.map(reason => <div key={reason}>{reason}</div>)}</> },
         ]}
         expandable={{ expandedRowRender: item => item.approvals.length ? <Space direction="vertical" style={{ width: "100%" }}>
           {item.approvals.map(approval => <Card size="small" key={approval.approval_id} style={{ maxWidth: 900 }}

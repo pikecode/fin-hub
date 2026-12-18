@@ -61,6 +61,19 @@ class EntryRead(EntryCreate):
     created_at: datetime
 
 
+class ApprovalAmountReview(BaseModel):
+    fingerprint: str = Field(min_length=64, max_length=64)
+    remark: str = Field(min_length=1, max_length=2000)
+    request_key: str = Field(min_length=1, max_length=64)
+
+    @field_validator("remark", "request_key")
+    @classmethod
+    def nonblank_review(cls, value):
+        if not value.strip():
+            raise ValueError("不能为空")
+        return value.strip()
+
+
 def authorize(session, user, store_id, permission):
     ensure_permission(session, user, permission)
     ensure_store_access(session, user, store_id)
@@ -613,3 +626,18 @@ def accrual_reconciliation(store_id: str, session: SessionDependency, user: User
     authorize(session, user, store_id, "reconciliation.view")
     from app.modules.accrual_reconciliation import reconciliation_groups
     return ApiEnvelope(data=reconciliation_groups(session, store_id))
+
+
+@router.post("/{root_id}/approval-amount-review")
+def confirm_approval_amount(root_id: str, payload: ApprovalAmountReview, session: SessionDependency, user: UserDependency):
+    root = session.get(AccrualEntry, root_id)
+    if root is None or root.entry_type != "accrual":
+        raise HTTPException(404, "原计提不存在")
+    authorize(session, user, root.store_id, "reconciliation.manage")
+    from app.modules.bank.unpaid import mutation_lock
+    mutation_lock(session)
+    from app.modules.accrual_reconciliation import confirm_approval_amount_review
+    result = confirm_approval_amount_review(session, root.id, payload.fingerprint,
+        payload.remark, audit_actor(user), payload.request_key)
+    session.commit()
+    return ApiEnvelope(data=result)

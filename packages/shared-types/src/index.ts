@@ -1586,6 +1586,11 @@ export interface AccrualFollowup {
     original_amount: string; supplement_amount: string; reversal_amount: string;
     effective_amount: string; actual_amount: string | null; difference: string | null;
     status: "unlinked" | "difference" | "matched" | "needs_review"; reasons: string[];
+    approval_amount_candidate?: string; bank_paid_amount?: string | null; payment_difference?: string | null;
+    can_confirm_approval_amount?: boolean; review_fingerprint?: string | null;
+    approval_amount_review?: { current: boolean; basis?: string; remark?: string; actor?: string; reviewed_at?: string;
+      effective_amount?: string; approval_amount?: string; accrual_difference?: string;
+      bank_paid_amount?: string | null; payment_difference?: string | null } | null;
     approvals: Array<{
       approval_id: string; approval_no: string | null; approval_status: string | null;
       amount: string; entry_ids: string[];
