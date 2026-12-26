@@ -1,0 +1,11 @@
+@media (max-width: 767px) {
+  .system-updates-layout .app-main { min-width: 0; }
+  .system-updates-layout .app-header-main-row { flex-direction: column; gap: 8px; }
+  .system-updates-layout .app-header-title-area { width: 100%; }
+  .system-updates-layout .app-header-title-stack { flex: 1; }
+  .system-updates-layout .app-header-actions { align-self: flex-end; }
+  .system-updates-layout .app-header-tabs-row { overflow: hidden; }
+  .system-updates-layout .updates-filters { max-width: 100%; }
+  .system-updates-layout .updates-filters > .ant-space-item { max-width: 100%; }
+  .system-updates-layout .updates-filters .ant-input-affix-wrapper { max-width: 100%; }
+}

@@ -5,6 +5,7 @@ import { Layout, Menu, Avatar, Dropdown, Button, Breadcrumb, Tabs } from "antd";
 import type { MenuProps } from "antd";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  HistoryOutlined,
   BarChartOutlined,
   CloudSyncOutlined,
   DashboardOutlined,
@@ -178,7 +179,10 @@ function visibleNavigationTree(currentUser: CurrentUser | null): NavItem[] {
     }
     return item.permission && permissions.has(item.permission) ? item : null;
   }
-  return navigationTree.map(filterItem).filter((item): item is NavItem => Boolean(item));
+  const items = navigationTree.map(filterItem).filter((item): item is NavItem => Boolean(item));
+  // Permission-only entry participates in tabs but is rendered in the user menu.
+  if (currentUser.role === "admin") items.push({ key: "/system-updates", label: "系统更新记录", icon: <HistoryOutlined /> });
+  return items;
 }
 
 function currentStoreIdFromPath(pathname: string) {
@@ -354,12 +358,13 @@ function tabLabel(title: string, kicker?: string) {
 
 interface ProLayoutProps {
   title: string;
+  collapseOnSmallScreen?: boolean;
   kicker?: string;
   action?: React.ReactNode;
   children: React.ReactNode;
 }
 
-export function ProLayout({ title, kicker, action, children }: ProLayoutProps) {
+export function ProLayout({ title, kicker, action, children, collapseOnSmallScreen = false }: ProLayoutProps) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -373,7 +378,7 @@ export function ProLayout({ title, kicker, action, children }: ProLayoutProps) {
   const draggedTabKeyRef = useRef<string | null>(null);
   const visibleTree = useMemo(() => visibleNavigationTree(currentUser), [currentUser]);
   const activeNav = useMemo(() => navTrail(pathname, visibleTree, hasStoreContext), [pathname, visibleTree, hasStoreContext]);
-  const menuItems = useMemo(() => menuItemsForTree(visibleTree), [visibleTree]);
+  const menuItems = useMemo(() => menuItemsForTree(visibleTree.filter(item => item.key !== "/system-updates")), [visibleTree]);
   const defaultOpenKeys = useMemo(
     () => defaultOpenKeysForPath(pathname, visibleTree, hasStoreContext),
     [pathname, visibleTree, hasStoreContext],
@@ -539,6 +544,7 @@ export function ProLayout({ title, kicker, action, children }: ProLayoutProps) {
 
   const userMenu: MenuProps = {
     items: [
+      ...(currentUser?.role === "admin" ? [{ key: "system-updates", icon: <HistoryOutlined />, label: "系统更新记录", onClick: () => router.push("/system-updates") }] : []),
       {
         key: "profile",
         icon: <UserOutlined />,
@@ -558,11 +564,13 @@ export function ProLayout({ title, kicker, action, children }: ProLayoutProps) {
   };
 
   return (
-    <Layout className="pro-layout">
+    <Layout className={collapseOnSmallScreen ? "pro-layout system-updates-layout" : "pro-layout"}>
       <Sider
         className="sidebar"
         trigger={null}
         collapsible
+        breakpoint={collapseOnSmallScreen ? "lg" : undefined}
+        onBreakpoint={collapseOnSmallScreen ? setCollapsed : undefined}
         collapsed={collapsed}
         width={240}
       >

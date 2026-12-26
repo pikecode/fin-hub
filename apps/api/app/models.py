@@ -1087,3 +1087,22 @@ class FinancialReportExport(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class SystemUpdateRecord(Base):
+    __tablename__ = "system_update_records"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    date: Mapped[date] = mapped_column(Date, nullable=False)
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    category: Mapped[str] = mapped_column(String(24), nullable=False)
+    version: Mapped[str] = mapped_column(String(200), default="未记录", nullable=False)
+    scopes_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    release_status: Mapped[str] = mapped_column(String(200), default="以原始记录为准", nullable=False)
+    effort_hours: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    effort_kind: Mapped[str] = mapped_column(String(24), default="未记录", nullable=False)
+    source_key: Mapped[str | None] = mapped_column(String(100), unique=True)
+    source_label: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)

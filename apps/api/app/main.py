@@ -47,6 +47,7 @@ from app.modules.stores.router import router as stores_router
 from app.modules.suppliers.router import router as suppliers_router
 from app.modules.system.router import router as system_router
 from app.modules.users.router import router as users_router
+from app.modules.system_updates.router import router as system_updates_router
 
 
 async def dingtalk_auto_sync_loop() -> None:
@@ -125,6 +126,7 @@ def create_app() -> FastAPI:
     app.include_router(approval_notices_router, prefix="/api")
     app.include_router(attachments_router, prefix="/api")
     app.include_router(users_router, prefix="/api")
+    app.include_router(system_updates_router, prefix="/api")
     app.include_router(shareholder_auth_router, prefix="/api")
     app.include_router(system_router, prefix="/api")
     app.include_router(roles_router, prefix="/api")
