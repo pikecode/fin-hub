@@ -60,4 +60,11 @@
 | 视觉 | 对齐参考字号 13、主色 #147d64、表头 #f9fafb、边框及行距。局部覆盖 fin-hub 全局强制表头和悬停样式，不修改其他页面 |
 | 表单 | 弹窗宽 640，日期/类型、版本/终端及耗时信息双列，小屏单列。版本长文本收敛两行，悬停或键盘聚焦可读完整值 |
 
-代码工作分支 `work/20261226-system-updates-ui-01`，修改前备份 `backup/20261226-system-updates-ui-01-before`。本批只有管理端代码和文档变化，无 API 修改、迁移或历史数据重写。生产构建和最终运行镜像检查通过（96.4 MiB）。最终镜像在本机独立容器运行，Chrome 使用模拟接口验证六列、表头实际颜色和字号、紧凑统计条、内容展开、双列表单、搜索和 CRUD 及非管理员限制，无 JS 错误。桌面和窄屏截图见 `/tmp/fin-system-updates-aligned-desktop.png`、`/tmp/fin-system-updates-aligned-mobile.png`。发布结果随后登记。
+代码工作分支 `work/20261226-system-updates-ui-01`，修改前备份 `backup/20261226-system-updates-ui-01-before`。本批只有管理端代码和文档变化，无 API 修改、迁移或历史数据重写。生产构建和最终运行镜像检查通过（96.4 MiB）。最终镜像在本机独立容器运行，Chrome 使用模拟接口验证六列、表头实际颜色和字号、紧凑统计条、内容展开、双列表单、搜索和 CRUD 及非管理员限制，无 JS 错误。桌面和窄屏截图见 `/tmp/fin-system-updates-aligned-desktop.png`、`/tmp/fin-system-updates-aligned-mobile.png`。管理端已发布 `deploy-20261226-system-updates-ui`（源码 `4cac137`）。真实管理员页面六列、表头背景、搜索及展开通过。发布前后原有 191 条记录逐条未变，另登记本次样式修正记录后共 192 条。
+
+
+视觉修正发布只重建管理端，API 继续运行 `deploy-20261226-system-updates`，数据库仍为 `20261226_0052`。API、数据库、Redis、Nginx 与 ProcureX 的三个容器共 7 个非目标容器的 ID 和启动时间一致。首页、登录、健康及匿名接口检查通过。
+
+配置备份、镜像清单及容器前后清单位于 `/opt/fin-hub/releases/deploy-20261226-system-updates-ui/`，后台镜像 96.4 MiB。上传包 SHA256 为 `746c15ac47bb51aadc4ed63010872bd660513a2503159c736ee0195180e50d3b`，服务器校验一致。真实页面截图为 `/tmp/finhub-system-updates-aligned-production.png`，验收结果 `/tmp/finhub-ui-live-check.log`。回退仅恢复后台 `deploy-20261226-system-updates`，不触碰数据库。
+
+本次修正工作分支、发布分支和前后备份均推送远程，未合并 main。发布分支 `work/20261226-system-updates-ui-deploy-01`，发布前备份 `backup/20261226-system-updates-ui-deploy-01-before`，发布后备份随本次发布记录提交建立。
