@@ -13,6 +13,7 @@ type RecordRow = { id: string; date: string; title: string; version: string; cat
 type Values = Omit<RecordRow, "id" | "source_label" | "effort_hours"> & { effort_hours?: number | null };
 const categories: Category[] = ["新增功能", "功能优化", "bug修改"];
 const kinds: EffortKind[] = ["未记录", "实际记录", "预估", "人工维护"];
+const kindLabel = (value: EffortKind) => value === "人工维护" ? "综合核算" : value;
 const scopes = ["网页后台", "微信小程序", "服务端", "文档与运维"];
 const colors = { 新增功能: "blue", 功能优化: "green", bug修改: "orange" };
 const updatesTheme = { token: { colorPrimary: "#147d64", colorInfo: "#147d64", colorText: "#26333c", colorTextSecondary: "#667085", colorTextTertiary: "#66717c", colorBorder: "#e1e6eb", colorBorderSecondary: "#edf0ee", colorError: "#b42318", borderRadius: 4, fontSize: 13, controlHeight: 34, fontFamily: 'Arial, "PingFang SC", "Microsoft YaHei", sans-serif' }, components: {
@@ -100,8 +101,8 @@ export default function SystemUpdatesPage() {
       <div className="updates-stats" data-testid="updates-stats">
         <Space size={16} wrap>
           <span>筛选结果 <strong>{filtered.length}</strong> 条</span>
-          <span>参考耗时合计 <strong className="updates-total-hours">{stats.total / 100}</strong> 小时</span>
-          <Tooltip title={`实际记录 ${stats.byKind["实际记录"] / 100} 小时，预估 ${stats.byKind["预估"] / 100} 小时，人工维护 ${stats.byKind["人工维护"] / 100} 小时，未记录 ${stats.missing} 条。历史执行经过与预估按原文保留，专题汇总不重复填耗时，结算以人工确认为准。`}>
+          <span>综合工时合计 <strong className="updates-total-hours">{stats.total / 100}</strong> 小时</span>
+          <Tooltip title={`实际记录 ${stats.byKind["实际记录"] / 100} 小时，预估 ${stats.byKind["预估"] / 100} 小时，综合核算 ${stats.byKind["人工维护"] / 100} 小时，未记录 ${stats.missing} 条。综合核算包含需求分析、设计与逻辑梳理、执行和人工验证，按已完成范围回顾核算，非逐项计时实测。重复汇总不叠加，结算以人工确认为准。`}>
             <Button type="text" size="small" icon={<InfoCircleOutlined />} aria-label="查看耗时统计口径" />
           </Tooltip>
         </Space>
@@ -112,13 +113,13 @@ export default function SystemUpdatesPage() {
           { title: "日期", dataIndex: "date", width: 115, render: (value: string) => <strong>{value}</strong> },
           { title: "版本", dataIndex: "version", width: 165, render: (value: string) => <Tooltip title={value} trigger={["hover", "focus"]}><Typography.Text tabIndex={0} className="updates-version" type="secondary">{value}</Typography.Text></Tooltip> },
           { title: "类型", dataIndex: "category", width: 96, render: (v: Category) => <Tag color={colors[v]}>{v}</Tag> },
-          { title: "耗时（小时）", width: 120, render: (_, r) => r.effort_hours === null ? <Typography.Text type="secondary">—</Typography.Text> : <Tooltip title={r.effort_kind}>{r.effort_hours} 小时</Tooltip> },
+          { title: "工时（小时）", width: 120, render: (_, r) => r.effort_hours === null ? <Typography.Text type="secondary">—</Typography.Text> : <Tooltip title={kindLabel(r.effort_kind)}>{r.effort_hours} 小时</Tooltip> },
           { title: "内容", width: 460, render: (_, r) => <div>
             <div className="updates-content-heading"><strong>{r.title}</strong><Button type="link" size="small" className="updates-expand" aria-expanded={Boolean(expandedIds[r.id])} onClick={() => setExpandedIds(ids => ({ ...ids, [r.id]: !ids[r.id] }))}>{expandedIds[r.id] ? "收起" : "查看更多"}</Button></div>
             {expandedIds[r.id] && <div className="updates-content-detail">
               <Typography.Paragraph className="updates-record-content" type="secondary">{r.content}</Typography.Paragraph>
               <Space wrap size={[4, 4]}>{r.scopes.map(s => <Tag key={s}>{s}</Tag>)}<Typography.Text type="secondary">{r.release_status}</Typography.Text></Space>
-              <div className="updates-source"><Typography.Text type="secondary">来源 {r.source_label || "管理员维护"} · 耗时性质 {r.effort_kind}</Typography.Text></div>
+              <div className="updates-source"><Typography.Text type="secondary">来源 {r.source_label || "管理员维护"} · 工时口径 {kindLabel(r.effort_kind)}</Typography.Text></div>
             </div>}
           </div> },
           { title: "操作", fixed: "right", width: 124, render: (_, r) => <Space size={4}><Button aria-label="编辑" type="link" size="small" icon={<EditOutlined />} onClick={() => edit(r)}>编辑</Button><Popconfirm title="确认删除这条更新记录？" onConfirm={() => remove(r.id)}><Button aria-label="删除" type="link" size="small" danger icon={<DeleteOutlined />}>删除</Button></Popconfirm></Space> },
@@ -135,8 +136,8 @@ export default function SystemUpdatesPage() {
           <Form.Item name="content" label="问题、改动与验证说明" rules={[{ required: true, whitespace: true, max: 100000 }]}><Input.TextArea rows={5} /></Form.Item>
           <Form.Item name="release_status" label="发布及验收状态" rules={[{ required: true, whitespace: true, max: 200 }]}><Input /></Form.Item>
           <Row gutter={12}>
-            <Col xs={24} sm={12}><Form.Item name="effort_kind" label="耗时性质"><Select options={options(kinds)} /></Form.Item></Col>
-            <Col xs={24} sm={12}><Form.Item name="effort_hours" label="参考耗时（小时）" rules={[{ required: kind !== "未记录", message: "请填写参考小时" }]}><InputNumber disabled={kind === "未记录"} min={0} max={999999} precision={2} style={{ width: "100%" }} /></Form.Item></Col>
+            <Col xs={24} sm={12}><Form.Item name="effort_kind" label="工时口径"><Select options={kinds.map(value => ({ value, label: kindLabel(value) }))} /></Form.Item></Col>
+            <Col xs={24} sm={12}><Form.Item name="effort_hours" label="综合工时（小时）" rules={[{ required: kind !== "未记录", message: "请填写工时" }]}><InputNumber disabled={kind === "未记录"} min={0} max={999999} precision={2} style={{ width: "100%" }} /></Form.Item></Col>
           </Row>
         </Form>
       </Modal>
