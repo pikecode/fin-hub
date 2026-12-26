@@ -1,11 +1,36 @@
+.updates-page { color: #26333c; font-family: Arial, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 13px; }
+.updates-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+.updates-filters .updates-search { width: 260px; }
+.updates-filters .ant-select { width: 150px; }
+.updates-stats { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; padding: 8px 14px; background: #fafafa; border: 1px solid #f0f0f0; border-radius: 8px; }
+.updates-total-hours { font-size: 16px; color: #1677ff; }
+.updates-page strong { font-weight: 500; }
+.updates-page .ant-tag { margin-inline-end: 0; }
+.updates-page .ant-table-cell { overflow-wrap: anywhere; }
+.updates-page .ant-table-pagination { display: flex; width: 100%; margin-block: 14px !important; }
+.updates-page .ant-pagination-total-text { margin-right: auto; }
+.updates-content-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.updates-expand.ant-btn { padding: 0; height: auto; flex-shrink: 0; }
+.updates-content-detail { margin-top: 6px; font-size: 13px; }
+.updates-record-content { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 8px !important; }
+.updates-source { margin-top: 6px; font-size: 12px; }
+.updates-form .ant-form-item { margin-bottom: 14px; }
+.updates-form .ant-form-item-label { padding-bottom: 5px; }
 @media (max-width: 767px) {
   .system-updates-layout .app-main { min-width: 0; }
   .system-updates-layout .app-header-main-row { flex-direction: column; gap: 8px; }
   .system-updates-layout .app-header-title-area { width: 100%; }
   .system-updates-layout .app-header-title-stack { flex: 1; }
-  .system-updates-layout .app-header-actions { align-self: flex-end; }
+  .system-updates-layout .app-header-actions { align-self: stretch; flex-wrap: wrap; justify-content: flex-start; }
   .system-updates-layout .app-header-tabs-row { overflow: hidden; }
   .system-updates-layout .updates-filters { max-width: 100%; }
-  .system-updates-layout .updates-filters > .ant-space-item { max-width: 100%; }
+  .system-updates-layout .updates-filters .updates-search { width: 100%; }
+  .system-updates-layout .updates-filters .ant-select { flex: 1; min-width: 110px; }
   .system-updates-layout .updates-filters .ant-input-affix-wrapper { max-width: 100%; }
 }
+
+/* Scope overrides to this reference page because the shell styles table headers globally. */
+.updates-page .ant-table-thead > tr > th { background: #f9fafb !important; color: #26333c; font-size: 13px; font-weight: 600; padding: 10px 12px; }
+.updates-page .ant-table-tbody > tr > td { color: #26333c; padding: 10px 12px; border-bottom-color: #edf0ee; }
+.updates-page .ant-table-tbody > tr:hover > td { background: #fafafa !important; }
+.updates-version { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
