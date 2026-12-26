@@ -31,4 +31,28 @@
 
 更新前保存192条原快照并校验哈希，事务中逐条锁定核对，任一用户后续编辑导致快照不同即整批停止，不覆盖用户更新。每条更新写审计日志。原始快照与执行结果存入独立发布目录，回退前同样检查后续修改，防止覆盖新编辑。不修改审批、流水、财务匹配或资金数据。
 
-本批工作分支 work/20261226-effort-review-01，修改前备份 backup/20261226-effort-review-01-before。验证与上线结果随后登记。
+本批工作分支 work/20261226-effort-review-01，修改前备份 backup/20261226-effort-review-01-before。已提交37969d8并推送，完成生产数据维护及管理端发布。
+
+
+## 本次维护与页面总计
+
+192条历史基准为413.23小时。本次资料核对、核算脚本、数据维护及页面口径单独记2.75小时，分解为需求分析0.75、设计逻辑1.00、执行0.25、验证0.75。该维护记录不再重复加上历史工作。
+
+页面当前193条合计415.98小时，对应需求分析76.50、设计逻辑113.35、执行80.58、人工验证145.55。CSV和核算JSON保留192条历史基准明细，本段说明本次维护增量。两条汇总仍为0小时且有归并依据，所有条目均有数字值。
+
+## 验证与发布
+
+- 6项隔离数据库测试通过，覆盖只读预检、应用与回退、并发编辑拒绝、回退不覆盖后续编辑及禁止修改无关字段。192条前快照哈希在生产只读预检通过，事务更新完成后通过API逐条对比所有目标字段及受保护字段，无空工时。
+- 每条写入system_update.effort_review审计，原文及原时段保留。生产备份为 `/opt/fin-hub/releases/deploy-20261226-effort-label/finhub-effort-rows.json`，核算计划同目录finhub-effort-plan.json，已应用清单applied-manifest.json，均在受限目录。后续编辑会阻止整批覆盖回退。
+- 管理端 `deploy-20261226-effort-label` 上线，API仍为 `deploy-20261226-system-updates`，无迁移。镜像使用正式构建脚本、仓库Dockerfile及运行检查（96.4MiB），压缩包SHA256为7cf737baafacb4e35a11faaeaedf3f01185fb88ef22a054b771b8a4ede4cb157，两端一致。
+- 生产首页、登录、健康及匿名接口检查通过。管理员真实页面的综合汇总、六列表头、核算分项与口径标签、无空工时及无JS错误检查通过。API等7个非目标容器ID和启动时间一致。没有修改银行流水、审批、计提、报表业务金额或资金记录。
+- 工作分支与前后备份已推送。发布分支work/20261226-effort-review-deploy-01，发布前备份backup/20261226-effort-review-deploy-01-before，发布后备份随发布记录提交建立并推送，未合并main。核算不自动认定为已确认结算。
+
+### 数据回退操作
+
+在仓库执行以下命令，将保存的清单送入现有API容器并执行带并发保护的回退。只恢复该批192条工时和核算说明，本次维护日志另保留。不要恢复旧业务数据库。
+
+```sh
+ssh fin-hub-server 'docker cp /opt/fin-hub/releases/deploy-20261226-effort-label/applied-manifest.json docker-api-1:/tmp/effort-rollback.json'
+ssh fin-hub-server 'docker exec -i docker-api-1 python - --plan /tmp/effort-rollback.json --rollback --apply' < scripts/reviews/apply-system-update-effort.py
+```
