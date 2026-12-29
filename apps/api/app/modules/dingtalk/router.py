@@ -1514,7 +1514,7 @@ def looks_like_store_department(name: str, path: str, child_names: list[str], de
     Returns:
         True 表示可能是门店，False 表示不是门店
     """
-    # ✅ 步骤 1: 黑名单检查 (排除明显不是门店的词语)
+    # ✅ 步骤 1: 黑名单检查 (排除明显不是门店的词语及门店内部岗组/子部门)
     BLACKLIST_PATTERNS = (
         "集团",
         "总部",
@@ -1533,6 +1533,18 @@ def looks_like_store_department(name: str, path: str, child_names: list[str], de
         "讨论",
         "项目组",
         "委员会",
+        "前厅",
+        "后厨",
+        "厨房",
+        "收银",
+        "吧台",
+        "服务",
+        "员工",
+        "薪资组",
+        "切配",
+        "洗碗",
+        "传菜",
+        "明档",
     )
     if any(pattern in name for pattern in BLACKLIST_PATTERNS):
         return False
@@ -1605,7 +1617,7 @@ def build_department_tree(
             sleep(0.15)
         return children_by_department[dept_id]
 
-    def walk(dept_id: str, parent_path: str, depth: int) -> None:
+    def walk(dept_id: str, parent_path: str, depth: int, ancestor_is_store: bool = False) -> None:
         if dept_id in seen or depth >= max_depth:
             return
         seen.add(dept_id)
@@ -1623,6 +1635,12 @@ def build_department_tree(
                 for item in grandchildren
                 if isinstance(item, dict)
             ]
+            # 一旦祖先部门已被识别为门店，其下级子部门不再作为独立门店候选。
+            is_store_candidate = (
+                False
+                if ancestor_is_store
+                else looks_like_store_department(name, path, child_names, child_depth)
+            )
             rows.append(
                 DingTalkDepartmentRead(
                     dept_id=child_id,
@@ -1630,13 +1648,13 @@ def build_department_tree(
                     parent_id=department_parent_id(child),
                     path=path,
                     depth=child_depth,
-                    is_store_candidate=looks_like_store_department(name, path, child_names, child_depth),
+                    is_store_candidate=is_store_candidate,
                 )
             )
             if child_id and child_depth < max_depth:
-                walk(child_id, path, child_depth)
+                walk(child_id, path, child_depth, ancestor_is_store or is_store_candidate)
 
-    walk(root_dept_id, "", 0)
+    walk(root_dept_id, "", 0, False)
     return rows
 
 
@@ -1646,10 +1664,23 @@ def enrich_departments_with_stores(
 ) -> list[DingTalkDepartmentRead]:
     stores = list(session.scalars(select(Store)))
     stores_by_dept_id = {str(store.dingtalk_dept_id): store for store in stores if store.dingtalk_dept_id}
+    active_stores_by_dept_id = {
+        str(store.dingtalk_dept_id): store
+        for store in stores
+        if store.dingtalk_dept_id and store.status == "active"
+    }
+    active_stores_by_name = {store.name: store for store in stores if store.status == "active"}
     stores_by_name = {store.name: store for store in stores}
     enriched: list[DingTalkDepartmentRead] = []
     for department in departments:
-        store = stores_by_dept_id.get(department.dept_id) or stores_by_name.get(department.name)
+        if department.is_store_candidate:
+            store = (
+                stores_by_dept_id.get(department.dept_id)
+                or active_stores_by_name.get(department.name)
+                or stores_by_name.get(department.name)
+            )
+        else:
+            store = active_stores_by_dept_id.get(department.dept_id)
         enriched.append(
             department.model_copy(
                 update={
@@ -1714,7 +1745,14 @@ def upsert_dingtalk_departments(
 ) -> dict[str, int]:
     now = utc_now()
     stores = list(session.scalars(select(Store)))
+    stores_by_id = {store.id: store for store in stores}
     stores_by_dept_id = {str(store.dingtalk_dept_id): store for store in stores if store.dingtalk_dept_id}
+    active_stores_by_dept_id = {
+        str(store.dingtalk_dept_id): store
+        for store in stores
+        if store.dingtalk_dept_id and store.status == "active"
+    }
+    active_stores_by_name = {store.name: store for store in stores if store.status == "active"}
     stores_by_name = {store.name: store for store in stores}
     existing = {
         department.dept_id: department
@@ -1725,7 +1763,14 @@ def upsert_dingtalk_departments(
     updated_count = 0
 
     for department in departments:
-        store = stores_by_dept_id.get(department.dept_id) or stores_by_name.get(department.name)
+        if department.is_store_candidate:
+            store = (
+                stores_by_dept_id.get(department.dept_id)
+                or active_stores_by_name.get(department.name)
+                or stores_by_name.get(department.name)
+            )
+        else:
+            store = active_stores_by_dept_id.get(department.dept_id)
         raw_payload = json.dumps(
             {
                 "dept_id": department.dept_id,
@@ -1758,6 +1803,18 @@ def upsert_dingtalk_departments(
             created_count += 1
             continue
 
+        existing_store = stores_by_id.get(row.store_id) if row.store_id else None
+        preserved_store_id = (
+            row.store_id
+            if (
+                row.store_id
+                and (
+                    department.is_store_candidate
+                    or (existing_store is not None and existing_store.status == "active")
+                )
+            )
+            else None
+        )
         changed = False
         updates = {
             "parent_id": department.parent_id,
@@ -1765,7 +1822,7 @@ def upsert_dingtalk_departments(
             "path": department.path,
             "depth": department.depth,
             "is_store_candidate": department.is_store_candidate,
-            "store_id": store.id if store else row.store_id,
+            "store_id": store.id if store else preserved_store_id,
             "raw_payload": raw_payload,
             "is_active": True,
         }
@@ -3066,49 +3123,74 @@ def store_from_dingtalk_department(session: Session, value: str | None) -> Store
             DingTalkDepartmentModel.is_active.is_(True),
             DingTalkDepartmentModel.name == stripped,
         )))
-    stores = {}
+    active_stores: dict[str, Store] = {}
+    fallback_stores: dict[str, Store] = {}
     for department in departments:
         visited = set()
+        first_inactive: Store | None = None
         while department is not None and department.dept_id not in visited:
             visited.add(department.dept_id)
             store = session.get(Store, department.store_id) if department.store_id else None
             if store is None:
                 store = session.scalar(select(Store).where(Store.dingtalk_dept_id == department.dept_id))
             if store is not None:
-                stores[store.id] = store
-                break
+                if store.status == "active":
+                    active_stores[store.id] = store
+                    break
+                if first_inactive is None:
+                    first_inactive = store
             department = session.scalar(select(DingTalkDepartmentModel).where(
                 DingTalkDepartmentModel.dept_id == department.parent_id,
                 DingTalkDepartmentModel.is_active.is_(True),
             )) if department.parent_id else None
-    return next(iter(stores.values())) if len(stores) == 1 else None
+        else:
+            if first_inactive is not None:
+                fallback_stores[first_inactive.id] = first_inactive
+    if len(active_stores) == 1:
+        return next(iter(active_stores.values()))
+    if active_stores:
+        return None
+    return next(iter(fallback_stores.values())) if len(fallback_stores) == 1 else None
 
 
 def resolve_store(session: Session, value: str | None) -> Store | None:
     if value:
         stripped = value.strip()
+        inactive_fallback: Store | None = None
+
+        def accept(store: Store | None) -> Store | None:
+            nonlocal inactive_fallback
+            if store is None:
+                return None
+            if store.status == "active":
+                return store
+            if inactive_fallback is None:
+                inactive_fallback = store
+            return None
+
         for candidate in store_name_candidates(stripped):
-            store = session.scalar(select(Store).where(Store.name == candidate))
+            store = accept(session.scalar(select(Store).where(Store.name == candidate)))
             if store is not None:
                 return store
-            store = store_from_dingtalk_department(session, candidate)
+            store = accept(store_from_dingtalk_department(session, candidate))
             if store is not None:
                 return store
-        store = session.scalar(select(Store).where(Store.dingtalk_dept_id == stripped))
+        store = accept(session.scalar(select(Store).where(Store.dingtalk_dept_id == stripped)))
         if store is not None:
             return store
-        store = store_from_dingtalk_department(session, stripped)
+        store = accept(store_from_dingtalk_department(session, stripped))
         if store is not None:
             return store
         last_name = last_department_name(stripped)
         if last_name:
             for candidate in store_name_candidates(last_name):
-                store = session.scalar(select(Store).where(Store.name == candidate))
+                store = accept(session.scalar(select(Store).where(Store.name == candidate)))
                 if store is not None:
                     return store
-                store = store_from_dingtalk_department(session, candidate)
+                store = accept(store_from_dingtalk_department(session, candidate))
                 if store is not None:
                     return store
+        return inactive_fallback
     return None
 
 

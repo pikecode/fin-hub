@@ -219,3 +219,75 @@ def test_explicit_parsed_revision_supersedes_original_without_duplicate_cost(ses
     session.flush()
     assert not sync.sync_real_instance(session, template, job, original)
     assert source.parse_error == 'Missing required fields: store'
+
+
+def test_store_subdepartments_never_become_store_candidates_and_resolve_to_parent(session):
+    assert sync.looks_like_store_department(
+        '蘑说盐城东台吾悦店',
+        '门店运营部-江苏区-蘑说盐城东台吾悦店',
+        ['东台吾悦店前厅', '东台吾悦店后厨'],
+        depth=3,
+    ) is True
+    assert sync.looks_like_store_department(
+        '东台吾悦店前厅',
+        '门店运营部-江苏区-蘑说盐城东台吾悦店-东台吾悦店前厅',
+        [],
+        depth=4,
+    ) is False
+    assert sync.looks_like_store_department(
+        '东台吾悦店后厨',
+        '门店运营部-江苏区-蘑说盐城东台吾悦店-东台吾悦店后厨',
+        [],
+        depth=4,
+    ) is False
+
+    class FakeClient:
+        tree = {
+            '1': [{'dept_id': '10', 'parent_id': '1', 'name': '门店运营部'}],
+            '10': [{'dept_id': '20', 'parent_id': '10', 'name': '江苏区'}],
+            '20': [{'dept_id': '30', 'parent_id': '20', 'name': '蘑说盐城东台吾悦店'}],
+            '30': [
+                {'dept_id': '31', 'parent_id': '30', 'name': '东台吾悦店前厅'},
+                {'dept_id': '32', 'parent_id': '30', 'name': '东台吾悦店后厨'},
+                {'dept_id': '33', 'parent_id': '30', 'name': '东台吾悦店特产组'},
+            ],
+        }
+
+        def list_child_departments(self, dept_id: str):
+            return self.tree.get(str(dept_id), [])
+
+    pulled = sync.build_department_tree(FakeClient(), root_dept_id='1', max_depth=6)
+    by_id = {row.dept_id: row for row in pulled}
+    assert by_id['30'].is_store_candidate is True
+    assert by_id['31'].is_store_candidate is False
+    assert by_id['32'].is_store_candidate is False
+    assert by_id['33'].is_store_candidate is False
+
+    # Even if an inactive legacy pseudo-store with the same name exists, upsert + sync
+    # must not re-link it to the child department and resolution must hit the active parent store.
+    legacy_pseudo = Store(name='东台吾悦店前厅', status='inactive', dingtalk_dept_id=None)
+    session.add(legacy_pseudo)
+    session.flush()
+
+    sync.upsert_dingtalk_departments(session, pulled, root_dept_id='1', max_depth=6)
+    sync_result = sync.sync_departments_to_stores_core(session)
+    assert sync_result.created_count == 1
+    parent_store = sync_result.stores[0]
+    assert parent_store.name == '蘑说盐城东台吾悦店'
+
+    child_dept = session.query(DingTalkDepartment).filter_by(dept_id='31').one()
+    assert child_dept.is_store_candidate is False
+    assert child_dept.store_id is None
+
+    assert sync.resolve_store(session, '31').id == parent_store.id
+    assert sync.resolve_store(session, '门店运营部-江苏区-蘑说盐城东台吾悦店-东台吾悦店前厅').id == parent_store.id
+    assert sync.resolve_store(session, '东台吾悦店前厅').id == parent_store.id
+    assert sync.resolve_store(session, '32').id == parent_store.id
+    assert sync.resolve_store(session, '东台吾悦店后厨').id == parent_store.id
+
+    # A genuinely closed standalone store without an active parent still resolves as fallback.
+    closed_store = Store(name='已关店历史门店', status='inactive', dingtalk_dept_id='999')
+    session.add(closed_store)
+    session.flush()
+    assert sync.resolve_store(session, '已关店历史门店').id == closed_store.id
+    assert sync.resolve_store(session, '999').id == closed_store.id

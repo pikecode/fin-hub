@@ -1,5 +1,24 @@
 # 项目修改记录
 
+## 2026-12-29
+
+### 钉钉门店子部门误建伪门店及审批单对账搜不到修复（已完成、已上线并完成数据清理）
+
+- 时间为 2026-12-29 18:25—18:38（Asia/Shanghai），实际执行耗时约 13 分钟；按四阶段综合核算约 2.50 小时（问题排查与全库影响核查 0.75h、规则边界设计 0.50h、编码与生产事务清理及单服务发布 0.75h、隔离库测试与线上验收 0.50h）。
+- 工作分支 `work/20261229-dingtalk-subdept-store-fix-01`，修改前备份 `backup/20261229-dingtalk-subdept-store-fix-01-before`（`a040b9f`）。仅修改后端 API 代码与测试（`apps/api/app/modules/dingtalk/router.py`、`apps/api/tests/test_dingtalk_store_resolution.py`），无前端、小程序及数据库结构迁移。
+- **问题根因**：钉钉部门中部分门店下级子部门名称带“店”字（`东台吾悦店前厅/后厨`、`海州万达店前厅/后厨`、`江都万达店前厅/后厨`），`looks_like_store_department` 未将前厅/后厨等内部岗组列入黑名单，且 `build_department_tree` 未阻断已识别门店的下级子部门，导致这些子部门被误标为 `is_store_candidate = true` 并创建为独立伪门店；审批单及费用明细落库到伪门店后，在真实门店的对账候选检索中按 `store_id` 过滤无法查到。
+- **代码修复**：
+  - `looks_like_store_department` 补充门店内部岗组黑名单（`前厅`、`后厨`、`厨房`、`收银`、`吧台`、`服务`、`员工`、`薪资组`、`切配`、`洗碗`、`传菜`、`明档`）；
+  - `build_department_tree` 增加 `ancestor_is_store` 递归阻断，祖先部门已识别为门店时下级子部门一律不再作为独立门店候选；
+  - 调整 `enrich_departments_with_stores`、`upsert_dingtalk_departments`、`store_from_dingtalk_department` 与 `resolve_store`，非候选子部门不按名称自动绑回停用门店，门店解析优先命中活跃父门店并保留真实关店门店的兜底回退。
+- **验证**：在隔离本地 PostgreSQL 容器执行 `test_dingtalk_store_resolution.py`（10/10 通过，含新增子部门阻断、停用伪门店防截胡及关店兜底用例）和 `test_dingtalk_auto_sync_recovery.py`（14/14 通过），`test_dingtalk_templates.py` 53/54 通过（唯一失败用例停在历史 `/api/attachments` 参数校验 422，其审批同步与门店路径解析断言均通过）；Python 语法编译与 `git diff --check` 通过。
+- **生产发布与数据修复**：
+  - 备份目录 `/opt/fin-hub/releases/deploy-20261229-dingtalk-subdept-store-fix/`，含发布前 `env.before`（600）、`images.before`、`database.before.dump`（19M，600，`pg_restore --list` 358 项校验通过）及修复脚本/前后快照日志 `repair-run.log`。
+  - 增量封装并仅切换 API 容器至 `fin-hub-api:deploy-20261229-dingtalk-subdept-store-fix`（基线 `deploy-20261226-system-updates`），重载 Nginx；`admin-web`、`postgres`、`redis`、`nginx` 及其他容器均未重启。
+  - 在 `mutation_lock` 事务下校验 7 个伪门店均无银行流水、无收入记录、无已对账匹配、无已封账账期及无分红明细后，解绑 7 个子部门（`is_store_candidate=false, store_id=NULL`）、停用并解绑 7 个伪门店（置空 `dingtalk_dept_id` 并追加停用后缀）、迁移 33 条审批单（东台吾悦 6 条、海州万达 27 条）与 27 条费用明细（东台吾悦 4 条、海州万达 23 条）至对应真实门店，清理 8 条伪门店空账期和 1 条未锁定空分红月配置，写入审计日志并同步登记后台“系统更新记录”。
+  - 线上实测：健康检查、登录页 200、匿名接口 401 通过；调用线上 `resolve_store` 验证 13 项子部门 ID/名称/路径全部精准解析至对应真实门店；调用 `list_reconciliation_candidates` 验证 `蘑说盐城东台吾悦店` 下 `202611221455000355627`（250元）、`202611221456000336770`（400元）、`202611221525000220723`（350元）、`202612012129000384298`（200元）均正常命中返回。未执行前端浏览器人工点击验收（待用户在页面确认）。
+- **分支与回退**：当前已本地提交并建 `backup/20261229-dingtalk-subdept-store-fix-01-after`，尚未推送远程或合并 `main`。代码回退可 `git revert` 本批提交，API 镜像可切回 `fin-hub-api:deploy-20261226-system-updates`；数据修复已留存 `repair-run.log` 逐行前快照与完整数据库备份，不建议整库回滚覆盖期间业务数据。
+
 ## 2026-12-26
 
 ### 综合工时数据维护及页面口径发布（已完成并上线）
