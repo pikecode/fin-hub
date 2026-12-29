@@ -16,8 +16,9 @@
   - 备份目录 `/opt/fin-hub/releases/deploy-20261229-dingtalk-subdept-store-fix/`，含发布前 `env.before`（600）、`images.before`、`database.before.dump`（19M，600，`pg_restore --list` 358 项校验通过）及修复脚本/前后快照日志 `repair-run.log`。
   - 增量封装并仅切换 API 容器至 `fin-hub-api:deploy-20261229-dingtalk-subdept-store-fix`（基线 `deploy-20261226-system-updates`），重载 Nginx；`admin-web`、`postgres`、`redis`、`nginx` 及其他容器均未重启。
   - 在 `mutation_lock` 事务下校验 7 个伪门店均无银行流水、无收入记录、无已对账匹配、无已封账账期及无分红明细后，解绑 7 个子部门（`is_store_candidate=false, store_id=NULL`）、停用并解绑 7 个伪门店（置空 `dingtalk_dept_id` 并追加停用后缀）、迁移 33 条审批单（东台吾悦 6 条、海州万达 27 条）与 27 条费用明细（东台吾悦 4 条、海州万达 23 条）至对应真实门店，清理 8 条伪门店空账期和 1 条未锁定空分红月配置，写入审计日志并同步登记后台“系统更新记录”。
+  - 18:43 经用户确认后，再次校验全库所有含 `*store_id*` 字段的表均为 0 引用，在事务锁下彻底删除这 7 条误建的伪门店记录并写入审计日志（快照保存于 `/opt/fin-hub/releases/deploy-20261229-dingtalk-subdept-store-fix/delete-pseudo-stores.log`）；门店资料现剩余 34 家真实门店，前厅/后厨类伪门店为 0，且 9 项子部门 ID/名称的 `resolve_store` 复测全部精准归属对应真实门店。
   - 线上实测：健康检查、登录页 200、匿名接口 401 通过；调用线上 `resolve_store` 验证 13 项子部门 ID/名称/路径全部精准解析至对应真实门店；调用 `list_reconciliation_candidates` 验证 `蘑说盐城东台吾悦店` 下 `202611221455000355627`（250元）、`202611221456000336770`（400元）、`202611221525000220723`（350元）、`202612012129000384298`（200元）均正常命中返回。未执行前端浏览器人工点击验收（待用户在页面确认）。
-- **分支与回退**：当前已本地提交并建 `backup/20261229-dingtalk-subdept-store-fix-01-after`，尚未推送远程或合并 `main`。代码回退可 `git revert` 本批提交，API 镜像可切回 `fin-hub-api:deploy-20261226-system-updates`；数据修复已留存 `repair-run.log` 逐行前快照与完整数据库备份，不建议整库回滚覆盖期间业务数据。
+- **分支与回退**：代码提交 `ea705e2`（`work/20261229-dingtalk-subdept-store-fix-01` / `backup/20261229-dingtalk-subdept-store-fix-01-after`），补充清理记录提交于 `work/20261229-dingtalk-subdept-store-fix-02`（对应 `-02-before` / `-02-after`），均保留在本地尚未推送远程或合并 `main`。代码回退可 `git revert` 对应提交，API 镜像可切回 `fin-hub-api:deploy-20261226-system-updates`；数据修复已留存逐行前快照与完整数据库备份，不建议整库回滚覆盖期间业务数据。
 
 ## 2026-12-26
 
